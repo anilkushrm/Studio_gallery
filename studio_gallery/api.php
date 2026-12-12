@@ -41,8 +41,9 @@ function site_info(): array {
 }
 
 function route_plans(): void {
-    $rows = db()->query('SELECT id, name, price_paise, days, storage, description FROM plans WHERE active = 1 ORDER BY sort, price_paise')->fetchAll();
-    out(['plans' => array_map(fn($p) => ['id' => (int)$p['id'], 'price_paise' => (int)$p['price_paise'], 'days' => (int)$p['days']] + $p, $rows)]);
+    $rows = db()->query('SELECT id, name, price_paise, mrp_paise, offer_label, days, storage, description FROM plans WHERE active = 1 ORDER BY sort, price_paise')->fetchAll();
+    out(['plans' => array_map(fn($p) => ['id' => (int)$p['id'], 'price_paise' => (int)$p['price_paise'], 'days' => (int)$p['days'],
+        'mrp_paise' => (int)$p['mrp_paise'] > (int)$p['price_paise'] ? (int)$p['mrp_paise'] : 0] + $p, $rows)]);
 }
 
 function route_register(): void {
@@ -1014,10 +1015,13 @@ function route_admin_plan_save(): void {
     $name = str_in('name', 60);
     $price = (int)round((float)str_in('price', 12) * 100);
     $days = int_in('days');
-    if ($name === '' || $price < 100 || $days < 1) fail('Enter plan name, price (at least ₹1) and days.');
-    $vals = [$name, $price, $days, str_in('storage', 40) ?: 'Unlimited', str_in('description', 300), int_in('active') ? 1 : 0, int_in('sort')];
-    if ($id) db()->prepare('UPDATE plans SET name = ?, price_paise = ?, days = ?, storage = ?, description = ?, active = ?, sort = ? WHERE id = ?')->execute([...$vals, $id]);
-    else db()->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, ?, ?)')->execute($vals);
+    if ($name === '' || $price < 100 || $days < 1) fail('Enter plan name, offer price (at least ₹1) and days.');
+    // Original price is only shown (crossed out). The user always pays $price (the offer / final price).
+    $mrp = (int)round((float)str_in('mrp', 12) * 100);
+    if ($mrp <= $price) $mrp = 0;
+    $vals = [$name, $price, $mrp, str_in('offer_label', 40), $days, str_in('storage', 40) ?: 'Unlimited', str_in('description', 300), int_in('active') ? 1 : 0, int_in('sort')];
+    if ($id) db()->prepare('UPDATE plans SET name = ?, price_paise = ?, mrp_paise = ?, offer_label = ?, days = ?, storage = ?, description = ?, active = ?, sort = ? WHERE id = ?')->execute([...$vals, $id]);
+    else db()->prepare('INSERT INTO plans (name, price_paise, mrp_paise, offer_label, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute($vals);
     out(['message' => 'Plan saved.']);
 }
 

@@ -196,14 +196,14 @@
   // ------------------------------------------------------------------ plans
   async function renderPlans() {
     const j = await api('admin_plans');
-    shell('plans', `<div class="top"><div><h1>Plans &amp; Pricing</h1><p class="sub">Users see active plans on their Plan page and pay with Razorpay.</p></div>
+    shell('plans', `<div class="top"><div><h1>Plans &amp; Pricing</h1><p class="sub">Users see active plans on their Plan page. Set an <b>original price</b> (shown crossed out) and the <b>offer price</b> users pay — change them any time.</p></div>
       <button class="btn pri" id="add">＋ Add plan</button></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Plan</th><th>Price</th><th>Duration</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>
-      ${j.plans.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="sub2">${esc(p.description)}</div></td><td>${SG.rupees(p.price_paise)}</td><td>${n(p.days)} days</td>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Plan</th><th>Price users pay</th><th>Duration</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>
+      ${j.plans.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="sub2">${esc(p.description)}</div></td><td><b>${SG.rupees(p.price_paise)}</b>${+p.mrp_paise > +p.price_paise ? ` <s class="muted">${SG.rupees(p.mrp_paise)}</s> <span class="chip ok">${Math.round((1 - p.price_paise / p.mrp_paise) * 100)}% OFF</span>` : ''}${p.offer_label ? `<div class="sub2">${esc(p.offer_label)}</div>` : ''}</td><td>${n(p.days)} days</td>
         <td>${esc(p.storage)}</td><td>${p.active == 1 ? '<span class="chip ok">Shown to users</span>' : '<span class="chip gray">Hidden</span>'}</td>
         <td class="r"><button class="btn sm" data-p="${p.id}">Edit</button></td></tr>`).join('')}
       </tbody></table></div>`);
-    document.getElementById('add').onclick = () => editPlan({ name: '', price_paise: 79900, days: 30, storage: 'Unlimited', description: '', active: 1, sort: 0 });
+    document.getElementById('add').onclick = () => editPlan({ name: '', price_paise: 79900, mrp_paise: 0, offer_label: '', days: 30, storage: 'Unlimited', description: '', active: 1, sort: 0 });
     document.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => editPlan(j.plans.find((p) => p.id == b.dataset.p))));
   }
 
@@ -211,7 +211,10 @@
     modal(`<form><h3>${p.id ? 'Edit plan' : 'New plan'}</h3>
       <div class="form-grid">
         <div class="full"><label>Plan name</label><input name="name" required maxlength="60" value="${esc(p.name)}" placeholder="e.g. Unlimited Monthly"></div>
-        <div><label>Price (₹)</label><input name="price" type="number" min="1" step="1" required value="${p.price_paise / 100}"></div>
+        <div><label>Original price (₹) <span class="muted">— shown crossed out</span></label><input name="mrp" type="number" min="0" step="1" value="${+p.mrp_paise ? p.mrp_paise / 100 : ''}" placeholder="e.g. 799 (leave empty for no offer)"></div>
+        <div><label>Offer / final price (₹) <span class="muted">— user pays this</span></label><input name="price" type="number" min="1" step="1" required value="${p.price_paise / 100}"></div>
+        <div class="full"><p class="hint" id="offPrev"></p></div>
+        <div class="full"><label>Offer label (optional)</label><input name="offer_label" maxlength="40" value="${esc(p.offer_label || '')}" placeholder="e.g. Launch offer · Diwali offer"></div>
         <div><label>Duration (days)</label><input name="days" type="number" min="1" required value="${p.days}"><p class="hint">30 = 1 month, 365 = 1 year</p></div>
         <div><label>Storage</label><input name="storage" maxlength="40" value="${esc(p.storage)}"></div>
         <div><label>Order</label><input name="sort" type="number" value="${p.sort || 0}"><p class="hint">Lower number shows first</p></div>
@@ -220,6 +223,12 @@
       </div>
       <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save plan</button></div></form>`, (d) => {
       const f = d.querySelector('form');
+      const prev = () => {
+        const m = +f.mrp.value, pr = +f.price.value, el = d.querySelector('#offPrev');
+        el.innerHTML = m > pr && pr > 0 ? `Users will see: <s>₹${m.toLocaleString('en-IN')}</s> <b>₹${pr.toLocaleString('en-IN')}</b> · <b style="color:var(--green)">${Math.round((1 - pr / m) * 100)}% OFF</b>`
+          : pr > 0 ? `Users will see: <b>₹${pr.toLocaleString('en-IN')}</b> (no offer — original price empty or not higher)` : '';
+      };
+      f.mrp.addEventListener('input', prev); f.price.addEventListener('input', prev); prev();
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
         const data = { ...SG.formData(f), id: p.id || 0, active: f.active.checked ? 1 : 0 };

@@ -283,3 +283,5 @@ textarea{resize:vertical}
 .flash.ok{background:#e6f4ec;color:#1f6b43;border:1px solid #cde8d8}
 .form-grid select{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px 14px;font:inherit;font-size:15px;background:#fff;color:var(--ink)}
 .form-grid select:focus{outline:2px solid #e2c48f;border-color:var(--gold)}
+.plan .offer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 -4px}
+.plan .offer s{color:var(--muted,#8a8378);font-size:18px;font-weight:600}

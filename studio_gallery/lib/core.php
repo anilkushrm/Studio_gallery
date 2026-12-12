@@ -146,7 +146,7 @@ function db(): PDO {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     // Find my photo (faces): one row per face found in a photo; d = 128 numbers (float32, base64)
-    foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT', 'ALTER TABLE payments ADD COLUMN utr TEXT', 'ALTER TABLE payments ADD COLUMN proof TEXT', 'ALTER TABLE payments ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE payments ADD COLUMN reject_reason TEXT'] as $sql) {
+    foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT', 'ALTER TABLE payments ADD COLUMN utr TEXT', 'ALTER TABLE payments ADD COLUMN proof TEXT', 'ALTER TABLE payments ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE payments ADD COLUMN reject_reason TEXT', 'ALTER TABLE plans ADD COLUMN mrp_paise INTEGER NOT NULL DEFAULT 0', "ALTER TABLE plans ADD COLUMN offer_label TEXT NOT NULL DEFAULT ''"] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     $pdo->exec('CREATE TABLE IF NOT EXISTS faces (

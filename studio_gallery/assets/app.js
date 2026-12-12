@@ -655,8 +655,10 @@
       ${manual && !info.upi_id && !info.has_qr ? '<div class="flash warn">Payment details are not set up yet. Please contact the admin to activate your plan.</div>' : ''}
       <div class="plans">${pl.plans.map((p, i) => `<div class="plan ${i === 0 ? 'best' : ''}">
           <h3>${esc(p.name)}</h3>
+          ${p.mrp_paise ? `<div class="offer"><s>${SG.rupees(p.mrp_paise)}</s><span class="chip ok">${Math.round((1 - p.price_paise / p.mrp_paise) * 100)}% OFF</span>${p.offer_label ? `<span class="chip wait">${esc(p.offer_label)}</span>` : ''}</div>`
+            : p.offer_label ? `<div class="offer"><span class="chip wait">${esc(p.offer_label)}</span></div>` : ''}
           <div class="price">${SG.rupees(p.price_paise)} <small>/ ${per(p.days)}</small></div>
-          ${save(p) ? `<div class="chip ok" style="margin:-4px 0 10px">Save ${SG.rupees(save(p))} vs monthly</div>` : ''}
+          ${!p.mrp_paise && save(p) ? `<div class="chip ok" style="margin:-4px 0 10px">Save ${SG.rupees(save(p))} vs monthly</div>` : ''}
           <ul><li>${esc(p.storage)} storage</li><li>Unlimited photos &amp; videos</li><li>Client selection &amp; download link</li><li>Download originals any time</li>
             ${p.description ? `<li>${esc(p.description)}</li>` : ''}</ul>
           <button class="btn ${i === 0 ? 'gold' : 'pri'}" data-buy="${p.id}" ${manual ? (info.upi_id || info.has_qr ? '' : 'disabled') : (state.site.payments_ready ? '' : 'disabled')}>${manual ? 'Select plan' : (u.plan_active ? 'Renew / add days' : 'Buy now')} — ${SG.rupees(p.price_paise)}</button>
