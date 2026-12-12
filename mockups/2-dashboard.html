@@ -1,0 +1,30 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="mock.css"><style>
+.top{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:26px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:28px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.stat b{font-size:26px;display:block;margin-top:6px}
+.stat span{color:var(--muted);font-size:13px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.card .ph{height:170px}
+.card .b{padding:14px 16px}
+.card h3{font-size:16px;font-weight:700}
+.card .m{color:var(--muted);font-size:13px;margin:5px 0 12px}
+.new{border:2px dashed #d6cfc4;border-radius:14px;display:grid;place-items:center;text-align:center;color:var(--muted);font-weight:600;min-height:270px}
+.new .plus{width:46px;height:46px;border-radius:50%;background:var(--ink);color:#fff;font-size:26px;display:grid;place-items:center;margin:0 auto 10px}
+</style></head><body>
+<div class="nav"><div class="logo"><i></i>Studio Gallery</div><a class="on">My Galleries</a><a>Client Selections</a><a>Settings</a><div class="sp"></div>
+<span class="chip ok"><span class="dot"></span>SmugMug connected</span><div class="avatar">R</div></div>
+<div class="wrap">
+<div class="top"><div><h1>My Galleries</h1><p class="sub">Welcome back, Rahul. Each gallery is one event / shoot.</p></div><div class="btn pri">＋ New Gallery</div></div>
+<div class="stats"><div class="stat"><span>Galleries</span><b>6</b></div><div class="stat"><span>Photos</span><b>2,418</b></div><div class="stat"><span>Videos</span><b>37</b></div><div class="stat"><span>Waiting for client</span><b>2</b></div></div>
+<div class="grid">
+<div class="card"><div class="ph" data-ph="0"></div><div class="b"><h3>Rahul & Priya — Wedding</h3><div class="m">640 photos · 12 videos · 10 Dec 2026</div><span class="chip sel">♥ Client selected 145</span></div></div>
+<div class="card"><div class="ph" data-ph="5"></div><div class="b"><h3>Engagement Ceremony</h3><div class="m">312 photos · 4 videos · 2 Dec 2026</div><span class="chip wait"><span class="dot"></span>Waiting for client</span></div></div>
+<div class="card"><div class="ph" data-ph="9"></div><div class="b"><h3>Haldi & Mehndi</h3><div class="m">508 photos · 9 videos · 8 Dec 2026</div><span class="chip wait"><span class="dot"></span>Waiting for client</span></div></div>
+<div class="card"><div class="ph" data-ph="3"></div><div class="b"><h3>Pre-Wedding Shoot</h3><div class="m">186 photos · 6 videos · 20 Nov 2026</div><span class="chip ok">✓ Selection submitted</span></div></div>
+<div class="card"><div class="ph" data-ph="7"></div><div class="b"><h3>Baby Shower</h3><div class="m">224 photos · 2 videos · 14 Nov 2026</div><span class="chip ok">✓ Selection submitted</span></div></div>
+<div class="card"><div class="ph" data-ph="10"></div><div class="b"><h3>Birthday Party</h3><div class="m">548 photos · 4 videos · 1 Nov 2026</div><span class="chip gray">Not shared yet</span></div></div>
+<div class="new" style="grid-column:span 2"><div><div class="plus">＋</div>Create a new gallery<br><span style="font-weight:400;font-size:13px">A matching album is created in your SmugMug automatically</span></div></div>
+</div></div>
+<script src="tiles.js"></script></body></html>
