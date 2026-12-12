@@ -267,7 +267,8 @@
       pump();
     };
     const pump = () => {
-      while (running < 2 && queue.length) send(queue.shift());
+      // 4 files at a time: while one file is being handed to SmugMug, the others keep your internet busy
+      while (running < 4 && queue.length) send(queue.shift());
       if (!running && !queue.length) { window.onbeforeunload = null; if (done) setTimeout(() => renderGallery(galleryId), 800); }
     };
     async function send({ f, row }) {

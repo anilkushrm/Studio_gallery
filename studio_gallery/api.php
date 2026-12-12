@@ -200,7 +200,8 @@ function upload_chunk_size(): int {
         return (int)($u === 'g' ? $n * 1073741824 : ($u === 'm' ? $n * 1048576 : ($u === 'k' ? $n * 1024 : $n)));
     };
     $limit = min($toBytes(ini_get('upload_max_filesize') ?: '2M'), $toBytes(ini_get('post_max_size') ?: '8M'));
-    return max(512 * 1024, min(8 * 1048576, (int)($limit * 0.8)));
+    // Bigger parts = fewer round trips; most photos go up in a single request.
+    return max(512 * 1024, min(24 * 1048576, (int)($limit * 0.8)));
 }
 
 /** Chunked upload: the browser sends the file in parts; after the last part the server sends it to SmugMug. */
@@ -220,15 +221,21 @@ function route_upload_chunk(): void {
     if (empty($_FILES['chunk']) || $_FILES['chunk']['error'] !== UPLOAD_ERR_OK) fail('Upload part failed (error ' . ($_FILES['chunk']['error'] ?? '?') . '). Please try again.');
 
     $tmpDir = sg_data_dir() . '/tmp';
-    foreach (glob($tmpDir . '/*.part') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
     $part = $tmpDir . '/' . $u['id'] . '_' . $uploadId . '.part';
-    if ($index === 0) @unlink($part);
+    if ($index === 0) {
+        @unlink($part);
+        if (random_int(1, 50) === 1) foreach (glob($tmpDir . '/*.part') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
+    }
     elseif (!is_file($part)) fail('Upload was interrupted. Please upload this file again.');
-    $in = fopen($_FILES['chunk']['tmp_name'], 'rb');
-    $outF = fopen($part, 'ab');
-    stream_copy_to_stream($in, $outF);
-    fclose($in);
-    fclose($outF);
+    if ($total === 1) {
+        move_uploaded_file($_FILES['chunk']['tmp_name'], $part);   // single-part file: no copy needed
+    } else {
+        $in = fopen($_FILES['chunk']['tmp_name'], 'rb');
+        $outF = fopen($part, 'ab');
+        stream_copy_to_stream($in, $outF);
+        fclose($in);
+        fclose($outF);
+    }
     if ($index < $total - 1) out(['received' => $index + 1]);
 
     // last part: send to SmugMug
@@ -239,10 +246,10 @@ function route_upload_chunk(): void {
     @set_time_limit(0);
     try {
         $img = smug_upload_file($g['album_uri'], $part, $name, $type ?: 'application/octet-stream');
-        $info = smug_image($img['ImageUri']);
-        $isVideo = !empty($info['IsVideo']) || str_starts_with($type, 'video/') ? 1 : 0;
+        // No extra SmugMug call here: the thumbnail address is fetched the first time the photo is shown.
+        $isVideo = str_starts_with($type, 'video/') || preg_match('/\.(mp4|m4v|mov|avi|mts|m2ts|3gp|mkv|wmv)$/i', $name) ? 1 : 0;
         db()->prepare('INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$g['id'], $img['ImageUri'], $img['AlbumImageUri'] ?? null, $name, filesize($part), $isVideo, $info['ThumbnailUrl'] ?? null, time()]);
+            ->execute([$g['id'], $img['ImageUri'], $img['AlbumImageUri'] ?? null, $name, filesize($part), $isVideo, null, time()]);
         $newId = (int)db()->lastInsertId();
     } finally {
         @unlink($part);   // runs on success and on error (out() exits, so it must not be inside the try)
