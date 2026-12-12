@@ -61,3 +61,18 @@ function mark_paid(string $orderId, string $paymentId): bool {
         throw $e;
     }
 }
+
+/**
+ * How users pay right now: 'razorpay' (automatic) only when the admin chose it AND the keys are set;
+ * otherwise 'manual' (UPI scanner: user sends UTR + screenshot, admin approves).
+ */
+function pay_mode(): string {
+    $m = setting('pay_mode');
+    // Not chosen yet = manual (UPI scanner + admin approval). Razorpay only when the admin picks it.
+    return ($m === 'razorpay' && rz_ready()) ? 'razorpay' : 'manual';
+}
+
+function upi_qr_file(): string {
+    $f = setting('upi_qr');
+    return ($f !== '' && is_file(sg_data_dir() . '/' . $f)) ? sg_data_dir() . '/' . $f : '';
+}

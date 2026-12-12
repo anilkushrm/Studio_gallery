@@ -634,9 +634,16 @@
 
   // ------------------------------------------------------------------ plans & payment
   async function renderPlan() {
-    const [pl, pays] = await Promise.all([api('plans'), api('my_payments')]);
+    const [pl, pays, info] = await Promise.all([api('plans'), api('my_payments'), api('pay_info')]);
     await loadMe();
     const u = state.user;
+    const manual = info.mode === 'manual';
+    const pending = pays.payments.filter((p) => p.status === 'pending');
+    const per = (d) => d === 30 ? 'month' : (d === 365 || d === 366) ? 'year' : d + ' days';
+    const monthly = pl.plans.find((p) => p.days === 30);
+    const save = (p) => (monthly && p.days >= 360) ? Math.max(0, Math.round(monthly.price_paise * 12 * p.days / 365) - p.price_paise) : 0;
+    const stChip = (p) => p.status === 'paid' ? '<span class="chip ok">Paid ✓</span>' : p.status === 'pending' ? '<span class="chip wait">Waiting for approval</span>'
+      : `<span class="chip sel" title="${esc(p.reject_reason || '')}">Rejected${p.reject_reason ? ': ' + esc(p.reject_reason) : ''}</span>`;
     $app.innerHTML = nav('p') + `<main class="wrap">
       <h1>Your plan</h1>
       <div class="planbar ${u.plan_active ? '' : 'expired'}" style="margin-top:16px">
@@ -644,20 +651,53 @@
           : u.plan_active ? `<b>✓ ${esc(u.plan_name || 'Plan')} active</b><span class="muted">till ${SG.date(u.plan_expires_at)}. Paying again adds more days.</span>`
           : `<b>${u.plan_expires_at ? 'Plan expired on ' + SG.date(u.plan_expires_at) : 'No active plan'}</b><span class="muted">Choose a plan below to upload.</span>`}
       </div>
-      ${!state.site.payments_ready ? '<div class="flash warn">Online payment is not set up yet. Please contact the admin to activate your plan.</div>' : ''}
+      ${pending.length ? `<div class="flash ok" style="margin-top:14px">⏳ Your <b>${esc(pending[0].plan_name)}</b> request${pending[0].utr ? ` (UTR <b>${esc(pending[0].utr)}</b>)` : ''} is <b>waiting for admin approval</b>. Your plan will start as soon as it is approved.</div>` : ''}
+      ${manual && !info.upi_id && !info.has_qr ? '<div class="flash warn">Payment details are not set up yet. Please contact the admin to activate your plan.</div>' : ''}
       <div class="plans">${pl.plans.map((p, i) => `<div class="plan ${i === 0 ? 'best' : ''}">
           <h3>${esc(p.name)}</h3>
-          <div class="price">${SG.rupees(p.price_paise)} <small>/ ${p.days === 30 ? 'month' : p.days + ' days'}</small></div>
+          <div class="price">${SG.rupees(p.price_paise)} <small>/ ${per(p.days)}</small></div>
+          ${save(p) ? `<div class="chip ok" style="margin:-4px 0 10px">Save ${SG.rupees(save(p))} vs monthly</div>` : ''}
           <ul><li>${esc(p.storage)} storage</li><li>Unlimited photos &amp; videos</li><li>Client selection &amp; download link</li><li>Download originals any time</li>
             ${p.description ? `<li>${esc(p.description)}</li>` : ''}</ul>
-          <button class="btn ${i === 0 ? 'gold' : 'pri'}" data-buy="${p.id}" ${state.site.payments_ready ? '' : 'disabled'}>${u.plan_active ? 'Renew / add days' : 'Buy now'} — ${SG.rupees(p.price_paise)}</button>
+          <button class="btn ${i === 0 ? 'gold' : 'pri'}" data-buy="${p.id}" ${manual ? (info.upi_id || info.has_qr ? '' : 'disabled') : (state.site.payments_ready ? '' : 'disabled')}>${manual ? 'Select plan' : (u.plan_active ? 'Renew / add days' : 'Buy now')} — ${SG.rupees(p.price_paise)}</button>
         </div>`).join('')}</div>
-      ${pays.payments.length ? `<h3 style="margin:30px 0 12px">Payment history</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Payment ID</th></tr></thead><tbody>
-        ${pays.payments.map((p) => `<tr><td>${SG.dateTime(p.paid_at)}</td><td>${esc(p.plan_name)}</td><td>${SG.rupees(p.amount_paise)}</td><td class="sub2">${esc(p.payment_id || p.source)}</td></tr>`).join('')}
+      ${pays.payments.length ? `<h3 style="margin:30px 0 12px">Payment history</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>
+        ${pays.payments.map((p) => `<tr><td>${SG.dateTime(p.paid_at || p.created_at)}</td><td>${esc(p.plan_name)}</td><td>${SG.rupees(p.amount_paise)}</td><td>${stChip(p)}</td><td class="sub2">${esc(p.utr ? 'UTR ' + p.utr : (p.payment_id || (p.source === 'upi' ? 'UPI' : p.source)))}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </main>`;
     bindNav();
-    document.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => buy(Number(b.dataset.buy), b)));
+    document.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
+      const plan = pl.plans.find((p) => p.id === Number(b.dataset.buy));
+      manual ? payManual(plan, info) : buy(plan.id, b);
+    }));
+  }
+
+  // UPI scanner: show QR / UPI ID, then the user sends the transaction ID (UTR) and a screenshot for approval
+  function payManual(plan, info) {
+    const amt = (plan.price_paise / 100).toFixed(2);
+    const upiLink = info.upi_id ? `upi://pay?pa=${encodeURIComponent(info.upi_id)}&pn=${encodeURIComponent(info.upi_name)}&am=${amt}&cu=INR&tn=${encodeURIComponent(plan.name + ' - ' + state.user.email)}` : '';
+    modal(`<form><h3>Pay ${SG.rupees(plan.price_paise)} — ${esc(plan.name)}</h3>
+      <div class="upibox">
+        ${info.has_qr ? `<img src="api.php?r=upi_qr&v=${Date.now()}" alt="UPI QR" class="upiqr">` : ''}
+        <div><p><b>1.</b> Scan the QR with any UPI app (PhonePe, Google Pay, Paytm…)${info.upi_id ? ' or pay to this UPI ID' : ''}.</p>
+          ${info.upi_id ? `<div class="copybox" style="margin:8px 0"><input readonly value="${esc(info.upi_id)}"><button type="button" class="btn sm" id="cpUpi">Copy</button></div>
+          <a class="btn sm gold mobile-only" href="${esc(upiLink)}">Open UPI app</a>` : ''}
+          <p style="margin-top:8px">Amount: <b>${SG.rupees(plan.price_paise)}</b> · Name: <b>${esc(info.upi_name)}</b></p></div>
+      </div>
+      <p style="margin-top:14px"><b>2.</b> After paying, press <b>OK</b>. The admin checks the payment and starts your plan.</p>
+      <label>UPI transaction ID / UTR number <span class="muted">(optional — helps fast approval)</span></label><input name="utr" maxlength="40" placeholder="e.g. 412345678901" inputmode="text" autocomplete="off">
+      <label>Payment screenshot <span class="muted">(optional)</span></label><input name="proof" type="file" accept="image/*">
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn gold">OK — I have paid, send for approval</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      const cp = d.querySelector('#cpUpi'); if (cp) cp.onclick = () => SG.copy(info.upi_id);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(); fd.append('plan_id', plan.id); fd.append('utr', f.utr.value);
+        if (f.proof.files[0]) fd.append('proof', f.proof.files[0]);
+        try { const r = await SG.busy(f.querySelector('.gold:last-child'), () => api('pay_manual_submit', fd)); d.close(); toast(r.message); renderPlan(); }
+        catch (err) { toast(err.message, true); }
+      });
+    });
   }
 
   function loadRazorpay() {

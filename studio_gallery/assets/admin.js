@@ -86,7 +86,9 @@
     const s = j.stats; site = j.site;
     const warn = [];
     if (!site.smug_connected) warn.push('Storage (SmugMug) is not connected — users cannot upload. <a href="#settings">Connect now →</a>');
-    if (!site.payments_ready) warn.push('Razorpay keys are not set — users cannot pay online. <a href="#settings">Add keys →</a>');
+    if (s.pending_payments > 0) warn.push(`<b>${n(s.pending_payments)} UPI payment${s.pending_payments > 1 ? 's' : ''} waiting for your approval.</b> <a href="#payments">Check &amp; approve →</a>`);
+    if (site.pay_mode === 'manual' && !site.manual_ready) warn.push('Payment is in <b>Manual (UPI scanner)</b> mode but no UPI QR / UPI ID is added — users cannot pay. <a href="#settings">Add UPI scanner →</a>');
+    if (site.pay_mode === 'razorpay' && !site.payments_ready) warn.push('Razorpay keys are not set — users cannot pay online. <a href="#settings">Add keys →</a>');
     shell('overview', `${warn.map((w) => `<div class="flash warn">${w}</div>`).join('')}
       <div class="stats">
         <div class="stat"><span>Total users</span><b>${n(s.users)}</b></div>
@@ -229,13 +231,52 @@
   // ------------------------------------------------------------------ payments
   async function renderPayments() {
     const j = await api('admin_payments');
-    const chip = (s) => s === 'paid' ? '<span class="chip ok">Paid</span>' : s === 'created' ? '<span class="chip gray">Not completed</span>' : `<span class="chip sel">${esc(s)}</span>`;
-    shell('payments', `<div class="top"><div><h1>Payments</h1><p class="sub">Razorpay and manual payments. “Not completed” = user opened the payment window but did not pay.</p></div></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>User</th><th>Plan</th><th>Amount</th><th>Status</th><th>Payment ID</th></tr></thead><tbody>
-      ${j.payments.map((p) => `<tr><td>${SG.dateTime(p.paid_at || p.created_at)}</td><td><b>${esc(p.user_name || 'Deleted user')}</b><div class="sub2">${esc(p.user_email || '')}</div></td>
-        <td>${esc(p.plan_name)}<div class="sub2">${n(p.days)} days</div></td><td>${SG.rupees(p.amount_paise)}</td><td>${chip(p.status)}</td>
-        <td class="sub2">${esc(p.payment_id || (p.source === 'manual' ? 'Manual · ' + (p.note || '') : p.order_id))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No payments yet.</td></tr>'}
+    const chip = (p) => p.status === 'paid' ? '<span class="chip ok">Paid</span>'
+      : p.status === 'pending' ? '<span class="chip wait">Waiting for approval</span>'
+      : p.status === 'rejected' ? `<span class="chip sel">Rejected</span>${p.reject_reason ? `<div class="sub2">${esc(p.reject_reason)}</div>` : ''}`
+      : p.status === 'created' ? '<span class="chip gray">Not completed</span>' : `<span class="chip gray">${esc(p.status)}</span>`;
+    const ref = (p) => {
+      if (p.source === 'upi') return `${p.utr ? `UTR <b>${esc(p.utr)}</b>` : 'UPI · no UTR given'}${p.proof ? `<div><a href="api.php?r=admin_payment_proof&id=${p.id}" target="_blank" rel="noopener">View screenshot</a></div>` : ''}`;
+      return esc(p.payment_id || (p.source === 'manual' ? 'Manual · ' + (p.note || '') : p.order_id || ''));
+    };
+    const pending = j.payments.filter((p) => p.status === 'pending');
+    shell('payments', `<div class="top"><div><h1>Payments</h1><p class="sub">UPI scanner payments wait here for your approval. Check the money reached your bank/UPI app (match the UTR), then press <b>Approve</b> — the user's plan starts at once.</p></div></div>
+      ${pending.length ? `<div class="flash warn"><b>${pending.length} payment${pending.length > 1 ? 's' : ''} waiting for approval</b></div>` : ''}
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>User</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reference</th><th></th></tr></thead><tbody>
+      ${j.payments.map((p) => `<tr${p.status === 'pending' ? ' style="background:#fff8e6"' : ''}><td>${SG.dateTime(p.paid_at || p.created_at)}</td>
+        <td><b>${esc(p.user_name || 'Deleted user')}</b><div class="sub2">${esc(p.user_email || '')}${p.user_phone ? ' · ' + esc(p.user_phone) : ''}</div></td>
+        <td>${esc(p.plan_name)}<div class="sub2">${n(p.days)} days</div></td><td>${SG.rupees(p.amount_paise)}</td><td>${chip(p)}</td>
+        <td class="sub2">${ref(p)}</td>
+        <td>${p.status === 'pending' ? `<div class="btnrow" style="flex-wrap:nowrap"><button class="btn sm gold" data-ok="${p.id}">✓ Approve</button><button class="btn sm danger" data-no="${p.id}">Reject</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No payments yet.</td></tr>'}
       </tbody></table></div>`);
+    const byId = (id) => j.payments.find((p) => String(p.id) === String(id));
+    document.querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => {
+      const p = byId(b.dataset.ok);
+      if (!confirm(`Approve ${SG.rupees(p.amount_paise)} from ${p.user_name || p.user_email} ${p.utr ? '(UTR ' + p.utr + ')' : ''}?\n\nOnly approve after you see this money in your bank / UPI app.`)) return;
+      try {
+        const r = await SG.busy(b, () => api('admin_payment_review', { id: p.id, decision: 'approve' }));
+        toast(r.message);
+        if (p.user_phone) {
+          const msg = `Hello ${p.user_name || ''}, your payment of ${SG.rupees(p.amount_paise)} is received. Your ${p.plan_name} plan on ${site.name || 'Studio Gallery'} is now active till ${SG.date(r.expires)}. Thank you!`;
+          SG.modal(`<h3>Plan activated ✓</h3><p>${esc(r.message)}</p><p class="muted">Tell the user on WhatsApp (optional):</p>
+            <div class="row-end"><button class="btn" data-close>Close</button><a class="btn gold" target="_blank" rel="noopener" href="${SG.waLink(p.user_phone, msg)}" data-close>Send on WhatsApp</a></div>`);
+        }
+        renderPayments();
+      } catch (err) { toast(err.message, true); renderPayments(); }
+    });
+    document.querySelectorAll('[data-no]').forEach((b) => b.onclick = () => {
+      const p = byId(b.dataset.no);
+      SG.modal(`<form method="dialog" id="rjf"><h3>Reject payment?</h3><p class="muted">${esc(p.user_name || p.user_email)} · ${SG.rupees(p.amount_paise)} ${p.utr ? '· UTR ' + esc(p.utr) : ''}</p>
+        <label>Reason (user will see this)</label><input name="reason" maxlength="200" value="Payment not received. Please check the UTR and try again.">
+        <div class="row-end" style="margin-top:14px"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger-solid">Reject payment</button></div></form>`, (d) => {
+        const f = d.querySelector('#rjf');
+        f.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          try { const r = await SG.busy(f.querySelector('.danger-solid'), () => api('admin_payment_review', { id: p.id, decision: 'reject', reason: f.reason.value })); d.close(); toast(r.message); renderPayments(); }
+          catch (err) { toast(err.message, true); }
+        });
+      });
+    });
   }
 
   // ------------------------------------------------------------------ settings
@@ -265,6 +306,18 @@
           <a class="btn sm ${j.smug_connected ? '' : 'gold'}" href="api.php?r=smug_connect" id="scon">${j.smug_connected ? 'Re-connect' : 'Connect SmugMug account'}</a>
           <span class="hint">Paste Key + Secret, click Connect, then press “Authorize” on SmugMug.</span></div>
       </section>
+      <section class="panel"><h4>Payment method</h4><div class="form-grid">
+        <div class="full"><label>How users pay for plans</label><select name="pay_mode">
+          <option value="manual"${s.pay_mode !== 'razorpay' ? ' selected' : ''}>Manual — UPI scanner, I approve each payment</option>
+          <option value="razorpay"${s.pay_mode === 'razorpay' ? ' selected' : ''}>Razorpay — automatic (plan starts after online payment)</option></select>
+          <p class="hint">Now working: <b>${j.pay_mode_now === 'razorpay' ? 'Razorpay (automatic)' : 'Manual UPI scanner (you approve in Payments)'}</b>${!j.rz_ready ? ' · Razorpay works only after its Key ID and Secret are saved below.' : ''}</p></div>
+        <div><label>Your UPI ID</label><input name="upi_id" value="${esc(s.upi_id)}" placeholder="name@okhdfcbank" autocomplete="off"></div>
+        <div><label>Name shown to users</label><input name="upi_name" value="${esc(s.upi_name)}" placeholder="Business / your name"></div>
+        <div class="full"><label>UPI QR / scanner image</label>
+          <div class="upibox" style="justify-content:flex-start">${j.has_qr ? `<img class="upiqr" src="api.php?r=admin_qr&t=${Date.now()}" alt="UPI QR">` : '<span class="muted">No QR added yet.</span>'}
+            <div class="btnrow"><label class="btn sm" style="margin:0">${j.has_qr ? 'Change QR' : 'Upload QR'}<input type="file" id="qrf" accept="image/*" hidden></label>${j.has_qr ? '<button type="button" class="btn sm danger" id="qrd">Remove</button>' : ''}</div></div>
+          <p class="hint">Screenshot of your PhonePe / GPay / Paytm / bank QR. Users scan it, pay, then send you the UTR number and screenshot.</p></div>
+      </div></section>
       <section class="panel"><h4>Payment gateway — Razorpay</h4><div class="form-grid">
         <div><label>Key ID</label><input name="rz_key_id" value="${esc(s.rz_key_id)}" placeholder="rzp_live_... or rzp_test_..." autocomplete="off"></div>
         <div><label>Key Secret</label><input name="rz_key_secret" type="password" placeholder="${s.rz_key_secret_set ? '•••••••• saved (leave empty to keep)' : 'Paste secret'}" autocomplete="new-password"></div>
@@ -282,6 +335,13 @@
       catch (err) { toast(err.message, true); }
     });
     document.getElementById('cwh').onclick = () => SG.copy(j.webhook_url);
+    document.getElementById('qrf').onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      const fd = new FormData(); fd.append('qr', file);
+      try { const r = await api('admin_qr_upload', fd); toast(r.message); renderSettings(); } catch (err) { toast(err.message, true); }
+    };
+    const qrd = document.getElementById('qrd');
+    if (qrd) qrd.onclick = async () => { if (!confirm('Remove the UPI QR?')) return; try { await api('admin_qr_delete', {}); renderSettings(); } catch (err) { toast(err.message, true); } };
     document.getElementById('rzt').onclick = async (e) => { try { const r = await SG.busy(e.target, () => api('rz_test', {})); toast(r.message); } catch (err) { toast(err.message, true); } };
     // Connect = save the form first (so a freshly pasted Key/Secret is stored), then go to SmugMug.
     document.getElementById('scon').onclick = async (e) => {

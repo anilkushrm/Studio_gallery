@@ -146,7 +146,7 @@ function db(): PDO {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     // Find my photo (faces): one row per face found in a photo; d = 128 numbers (float32, base64)
-    foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT'] as $sql) {
+    foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT', 'ALTER TABLE payments ADD COLUMN utr TEXT', 'ALTER TABLE payments ADD COLUMN proof TEXT', 'ALTER TABLE payments ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE payments ADD COLUMN reject_reason TEXT'] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     $pdo->exec('CREATE TABLE IF NOT EXISTS faces (
@@ -167,6 +167,14 @@ function db(): PDO {
     if (!(int)$pdo->query('SELECT COUNT(*) FROM plans')->fetchColumn()) {
         $pdo->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, 1, 1)')
             ->execute(['Unlimited Monthly', 79900, 30, 'Unlimited', '']);
+    }
+    // One time: add the yearly plan (₹7,999 / 365 days) next to the monthly one. Admin can edit or hide it later.
+    if (!$pdo->query("SELECT 1 FROM settings WHERE k = 'yearly_plan_v1'")->fetchColumn()) {
+        if (!$pdo->query('SELECT 1 FROM plans WHERE days >= 360')->fetchColumn()) {
+            $pdo->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, 1, 2)')
+                ->execute(['Unlimited Yearly', 799900, 365, 'Unlimited', '']);
+        }
+        $pdo->exec("INSERT OR REPLACE INTO settings (k, v) VALUES ('yearly_plan_v1', '1')");
     }
     return $pdo;
 }

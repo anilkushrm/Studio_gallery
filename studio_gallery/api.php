@@ -35,6 +35,8 @@ function site_info(): array {
         'trial_days' => (int)setting('trial_days', '0'),
         'smug_connected' => smug_connected(),
         'payments_ready' => rz_ready(),
+        'pay_mode' => pay_mode(),
+        'manual_ready' => setting('upi_id') !== '' || upi_qr_file() !== '',
     ];
 }
 
@@ -728,7 +730,7 @@ function route_share_submit(): void {
 
 function route_pay_create(): void {
     $u = require_user();
-    if (!rz_ready()) fail('Online payment is not set up yet. Please contact the admin.');
+    if (pay_mode() !== 'razorpay') fail('Online payment is not active. Please pay by UPI scanner on this page.');
     $st = db()->prepare('SELECT * FROM plans WHERE id = ? AND active = 1');
     $st->execute([int_in('plan_id')]);
     $p = $st->fetch();
@@ -758,9 +760,131 @@ function route_pay_verify(): void {
 
 function route_my_payments(): void {
     $u = require_user();
-    $st = db()->prepare("SELECT plan_name, amount_paise, status, payment_id, paid_at, created_at, source FROM payments WHERE user_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 50");
+    $st = db()->prepare("SELECT plan_name, amount_paise, status, payment_id, paid_at, created_at, source, utr, reject_reason FROM payments WHERE user_id = ? AND status IN ('paid', 'pending', 'rejected') ORDER BY id DESC LIMIT 50");
     $st->execute([$u['id']]);
     out(['payments' => $st->fetchAll()]);
+}
+
+// ------------------------------------------------------------- manual payment (UPI scanner, admin approves)
+function save_image_upload(string $field, string $dir, string $prefix, int $maxBytes): string {
+    if (empty($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) return '';
+    $f = $_FILES[$field];
+    if ($f['error'] !== UPLOAD_ERR_OK) fail('Image upload failed. Please try again.');
+    if ($f['size'] > $maxBytes) fail('Image is too big (max ' . round($maxBytes / 1048576) . ' MB).');
+    $info = @getimagesize($f['tmp_name']);
+    $ext = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'][$info[2] ?? 0] ?? '';
+    if ($ext === '') fail('Please choose a JPG, PNG or WEBP image.');
+    $full = sg_data_dir() . '/' . $dir;
+    if (!is_dir($full)) @mkdir($full, 0700, true);
+    $name = $dir . '/' . $prefix . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+    if (!move_uploaded_file($f['tmp_name'], sg_data_dir() . '/' . $name)) fail('Could not save the image.');
+    return $name;
+}
+
+function send_private_image(string $path): void {
+    if ($path === '' || !is_file($path)) { http_response_code(404); exit('Not found'); }
+    $type = [IMAGETYPE_JPEG => 'image/jpeg', IMAGETYPE_PNG => 'image/png', IMAGETYPE_WEBP => 'image/webp', IMAGETYPE_GIF => 'image/gif'][@getimagesize($path)[2] ?? 0] ?? 'application/octet-stream';
+    header('Content-Type: ' . $type);
+    header('Cache-Control: private, max-age=300');
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
+    exit;
+}
+
+/** UPI details for the Plan page. */
+function route_pay_info(): void {
+    require_user();
+    out(['mode' => pay_mode(), 'upi_id' => setting('upi_id'), 'upi_name' => setting('upi_name') ?: setting('site_name', 'Studio Gallery'), 'has_qr' => upi_qr_file() !== '']);
+}
+
+function route_upi_qr(): void {
+    require_user();
+    session_write_close();
+    send_private_image(upi_qr_file());
+}
+
+/** User: "I have paid" — UTR / transaction ID + optional screenshot. The plan starts after the admin approves. */
+function route_pay_manual_submit(): void {
+    $u = require_user();
+    if (pay_mode() !== 'manual') fail('Please use the online payment button.');
+    $st = db()->prepare('SELECT * FROM plans WHERE id = ? AND active = 1');
+    $st->execute([int_in('plan_id')]);
+    $p = $st->fetch();
+    if (!$p) fail('Plan not found.');
+    $utr = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', str_in('utr', 60)));
+    if ($utr !== '' && (strlen($utr) < 6 || strlen($utr) > 30)) fail('Check the UPI transaction ID / UTR number shown in your payment app (usually 12 digits), or leave it empty.');
+    $dup = db()->prepare("SELECT 1 FROM payments WHERE utr = ? AND status IN ('pending', 'paid')");
+    $dup->execute([$utr]);
+    if ($utr !== '' && $dup->fetchColumn()) fail('This transaction ID was already sent. If you paid again, enter the new transaction ID.');
+    $pend = db()->prepare("SELECT COUNT(*) FROM payments WHERE user_id = ? AND status = 'pending'");
+    $pend->execute([$u['id']]);
+    if ((int)$pend->fetchColumn() >= 3) fail('You already have payments waiting for approval. Please wait, or contact the admin.');
+    $proof = save_image_upload('proof', 'proofs', 'u' . $u['id'], 8 * 1048576);
+    db()->prepare("INSERT INTO payments (user_id, plan_id, plan_name, days, amount_paise, status, source, utr, proof, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 'upi', ?, ?, ?)")
+        ->execute([$u['id'], $p['id'], $p['name'], $p['days'], $p['price_paise'], $utr === '' ? null : $utr, $proof, time()]);
+    out(['message' => 'Thank you! Your payment was sent for approval. Your plan will start as soon as the admin approves it.']);
+}
+
+function route_admin_payment_proof(): void {
+    require_admin();
+    session_write_close();
+    $st = db()->prepare('SELECT proof FROM payments WHERE id = ?');
+    $st->execute([int_in('id')]);
+    $f = (string)$st->fetchColumn();
+    send_private_image($f !== '' && !str_contains($f, '..') ? sg_data_dir() . '/' . $f : '');
+}
+
+function route_admin_payment_review(): void {
+    $admin = require_admin();
+    $decision = str_in('decision', 10);
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $st = $pdo->prepare('SELECT * FROM payments WHERE id = ?');
+        $st->execute([int_in('id')]);
+        $p = $st->fetch();
+        if (!$p) { $pdo->rollBack(); fail('Payment not found.', 404); }
+        if ($p['status'] !== 'pending') { $pdo->rollBack(); fail('This payment was already ' . $p['status'] . '.', 409); }
+        if ($decision === 'approve') {
+            $pdo->prepare("UPDATE payments SET status = 'paid', paid_at = ?, reviewed_at = ?, payment_id = ?, note = ? WHERE id = ?")
+                ->execute([time(), time(), $p['utr'] ? 'UPI ' . $p['utr'] : 'UPI (approved)', 'Approved by ' . $admin['email'], $p['id']]);
+            $exp = extend_plan((int)$p['user_id'], (int)$p['days'], $p['plan_id'] ? (int)$p['plan_id'] : null);
+            $pdo->commit();
+            out(['message' => 'Approved. Plan active till ' . date('d M Y', $exp) . '.', 'expires' => $exp]);
+        }
+        if ($decision === 'reject') {
+            $pdo->prepare("UPDATE payments SET status = 'rejected', reviewed_at = ?, reject_reason = ? WHERE id = ?")
+                ->execute([time(), mb_substr(str_in('reason', 200), 0, 200), $p['id']]);
+            $pdo->commit();
+            out(['message' => 'Payment rejected.']);
+        }
+        $pdo->rollBack();
+        fail('Unknown decision.');
+    } catch (PDOException $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+}
+
+function route_admin_qr_upload(): void {
+    require_admin();
+    $name = save_image_upload('qr', 'upi', 'qr', 5 * 1048576);
+    if ($name === '') fail('Choose your UPI QR / scanner image.');
+    $old = upi_qr_file();
+    if ($old !== '') @unlink($old);
+    set_setting('upi_qr', $name);
+    out(['message' => 'QR scanner saved.']);
+}
+
+function route_admin_qr_delete(): void {
+    require_admin();
+    $old = upi_qr_file();
+    if ($old !== '') @unlink($old);
+    set_setting('upi_qr', '');
+    out(['message' => 'QR removed.']);
+}
+
+function route_admin_qr(): void {
+    require_admin();
+    session_write_close();
+    send_private_image(upi_qr_file());
 }
 
 function route_rz_webhook(): void {
@@ -785,6 +909,7 @@ function route_admin_stats(): void {
     $monthStart = strtotime(date('Y-m-01 00:00:00'));
     out(['stats' => [
         'users' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted'"),
+        'pending_payments' => $q("SELECT COUNT(*) FROM payments WHERE status = 'pending'"),
         'active' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status = 'active' AND plan_expires_at > ?", [time()]),
         'expired' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted' AND plan_expires_at > 0 AND plan_expires_at <= ?", [time()]),
         'new_month' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted' AND created_at >= ?", [$monthStart]),
@@ -898,11 +1023,11 @@ function route_admin_plan_save(): void {
 
 function route_admin_payments(): void {
     require_admin();
-    $rows = db()->query("SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 500")->fetchAll();
+    $rows = db()->query("SELECT p.*, u.name AS user_name, u.email AS user_email, u.phone AS user_phone FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY (p.status = 'pending') DESC, p.id DESC LIMIT 500")->fetchAll();
     out(['payments' => $rows]);
 }
 
-const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret'];
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name'];
 const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret'];
 
 function route_admin_settings(): void {
@@ -911,7 +1036,8 @@ function route_admin_settings(): void {
     foreach (ADMIN_SETTING_KEYS as $k) $s[$k] = setting($k);
     foreach (ADMIN_SECRET_KEYS as $k) $s[$k . '_set'] = setting($k) !== '';
     $s['trial_days'] = $s['trial_days'] === '' ? '0' : $s['trial_days'];
-    out(['settings' => $s, 'smug_connected' => smug_connected(), 'smug_nick' => setting('smug_nick'),
+    $s['pay_mode'] = setting('pay_mode') ?: 'manual';
+    out(['settings' => $s, 'has_qr' => upi_qr_file() !== '', 'pay_mode_now' => pay_mode(), 'rz_ready' => rz_ready(), 'smug_connected' => smug_connected(), 'smug_nick' => setting('smug_nick'),
         'callback_url' => base_url() . '/api.php?r=smug_callback', 'webhook_url' => base_url() . '/api.php?r=rz_webhook']);
 }
 
@@ -921,6 +1047,7 @@ function route_admin_settings_save(): void {
     $before = [setting('smug_api_key'), setting('smug_api_secret')];
     foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
     foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
+    if (array_key_exists('pay_mode', $in) && !in_array(setting('pay_mode'), ['manual', 'razorpay'], true)) set_setting('pay_mode', 'manual');
     // The SmugMug login belongs to one API key: if the key or secret really changed, connect again.
     if ($before !== [setting('smug_api_key'), setting('smug_api_secret')]) smug_disconnect();
     // Read back what is stored, so the admin page can show exactly what was saved
