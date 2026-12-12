@@ -3,7 +3,7 @@
   const { api, esc, toast } = SG;
   const $app = document.getElementById('app');
   const token = new URLSearchParams(location.search).get('t') || '';
-  let data, mine = false;
+  let data, mine = false, folder = null;   // folder: null = all photos
 
   const q = (m, what) => `api.php?r=${what}&id=${m.id}&t=${encodeURIComponent(token)}`;
   const item = (m) => ({ ...m, view: q(m, 'view'), download: data.gallery.allow_download ? q(m, 'download') : '' });
@@ -17,7 +17,12 @@
     const g = data.gallery, media = data.media;
     const sel = media.filter((m) => m.selected);
     const cover = media.find((m) => !m.is_video);
-    const shown = mine ? sel : media;
+    const folders = data.folders || [];
+    if (folder !== null && !folders.some((f) => f.name === folder)) folder = null;
+    const scope = media.filter((m) => folder === null || m.folder === folder);
+    const shown = mine ? scope.filter((m) => m.selected) : scope;
+    const unfiled = media.filter((m) => !m.folder).length;
+    const fchip = (val, label, c) => `<a href="#" class="fchip ${val === folder ? 'on' : ''}" data-folder="${val === null ? '\u0000' : esc(val)}">${label} <i>${c}</i></a>`;
     document.title = g.title;
     $app.innerHTML = `
       <div class="ccover">${cover ? `<img src="${q(cover, 'thumb')}" alt="">` : ''}<div class="sh"></div>
@@ -27,19 +32,21 @@
         <div class="count"><b>♥ <span id="cnt">${sel.length}</span></b> selected <span class="muted">of ${media.length}</span></div>
         <div class="seg small"><a href="#" class="${mine ? '' : 'on'}" data-f="all">All</a><a href="#" class="${mine ? 'on' : ''}" data-f="mine">Selected</a></div>
         <div class="sp"></div>
-        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download all</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button>` : ''}
+        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? "this folder" : "all"}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button>` : ''}
         ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit selection →</button>'}
       </div>
+      ${folders.length ? `<div class="folders cfolders">${fchip(null, '🗂 All photos', media.length)}${unfiled ? fchip('', '🏠 Main', unfiled) : ''}${folders.map((f) => fchip(f.name, '📁 ' + esc(f.name), f.count)).join('')}</div>` : ''}
       <main class="cgrid" id="grid">${shown.length ? shown.map((m, i) => `<div class="tile ${m.selected ? 'selring' : ''}">
           <img loading="lazy" src="${q(m, 'thumb')}" alt="" data-open="${i}" style="cursor:zoom-in">
           ${m.is_video ? '<span class="vbadge">▶ VIDEO</span>' : ''}
           ${g.allow_download ? `<a class="dl" href="${q(m, 'download')}" title="Download">⬇</a>` : ''}
           <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" ${g.locked ? 'disabled' : ''} aria-label="Select for print">♥</button></div>`).join('')
-        : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos yet.'}</div>`}</main>`;
+        : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>`;
 
     document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); mine = a.dataset.f === 'mine'; render(); }));
+    document.querySelectorAll('.fchip[data-folder]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); folder = a.dataset.folder === '\u0000' ? null : a.dataset.folder; render(); }));
     const dlAll = document.getElementById('dlAll'), dlSel = document.getElementById('dlSel');
-    if (dlAll) dlAll.onclick = () => SG.downloadMany(media.map(item), g.title);
+    if (dlAll) dlAll.onclick = () => SG.downloadMany(scope.map(item), folder ? g.title + ' - ' + folder.replace(/ \/ /g, ' - ') : g.title);
     if (dlSel) dlSel.onclick = () => SG.downloadMany(sel.map(item), g.title + ' - Selected');
     const sb = document.getElementById('submit');
     if (sb) sb.onclick = submitDialog;

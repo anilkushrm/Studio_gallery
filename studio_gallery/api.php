@@ -181,13 +181,20 @@ function route_gallery_create(): void {
 function route_gallery(): void {
     $u = require_user();
     $g = own_gallery($u, int_in('id'));
-    $st = db()->prepare('SELECT m.id, m.file_name, m.is_video, m.size, (s.media_id IS NOT NULL) AS selected FROM media m
+    $st = db()->prepare('SELECT m.id, m.file_name, m.is_video, m.size, m.folder, m.state, m.error, m.created_at, (s.media_id IS NOT NULL) AS selected FROM media m
         LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? ORDER BY m.id');
     $st->execute([$g['id']]);
-    $media = array_map(fn($m) => ['id' => (int)$m['id'], 'file_name' => $m['file_name'], 'is_video' => (bool)$m['is_video'], 'size' => (int)$m['size'], 'selected' => (bool)$m['selected']], $st->fetchAll());
+    $media = array_map(function ($m) {
+        $state = $m['state'];
+        $error = (string)$m['error'];
+        if ($state === 'uploading' && (int)$m['created_at'] < time() - 3 * 3600) { $state = 'failed'; $error = 'Upload was interrupted. Please delete it and upload again.'; }
+        return ['id' => (int)$m['id'], 'file_name' => $m['file_name'], 'is_video' => (bool)$m['is_video'], 'size' => (int)$m['size'], 'selected' => (bool)$m['selected'],
+            'folder' => (string)$m['folder'], 'state' => $state, 'error' => $error];
+    }, $st->fetchAll());
     out([
         'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1],
         'media' => $media,
+        'folders' => gallery_folders((int)$g['id']),
         'share_url' => base_url() . '/share.html?t=' . rawurlencode($g['share_token']),
         'user' => public_user($u),
         'chunk_size' => upload_chunk_size(),
@@ -204,7 +211,11 @@ function upload_chunk_size(): int {
     return max(512 * 1024, min(24 * 1048576, (int)($limit * 0.8)));
 }
 
-/** Chunked upload: the browser sends the file in parts; after the last part the server sends it to SmugMug. */
+/**
+ * Chunked upload. The browser sends each file in parts (several parts at the same time, in any order).
+ * When the last part arrives the parts are joined and the browser gets its answer at once; the server then
+ * hands the file to SmugMug in the background (SmugMug does not accept uploads sent straight from a browser).
+ */
 function route_upload_chunk(): void {
     $u = require_user();
     require_plan($u);
@@ -215,46 +226,162 @@ function route_upload_chunk(): void {
     $name = str_in('name', 200);
     $size = int_in('size');
     $type = str_in('type', 100);
-    if (strlen($uploadId) < 16 || $total < 1 || $index < 0 || $index >= $total || $name === '') fail('Bad upload request.');
+    $folder = clean_folder(str_in('folder', 200));
+    if (strlen($uploadId) < 16 || $total < 1 || $total > 100000 || $index < 0 || $index >= $total || $name === '') fail('Bad upload request.');
     $raw = preg_match('/\.(heic|heif|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i', $name);
     if (!preg_match('#^(image|video)/#', $type) && !$raw) fail('Only photos and videos can be uploaded.');
     if (empty($_FILES['chunk']) || $_FILES['chunk']['error'] !== UPLOAD_ERR_OK) fail('Upload part failed (error ' . ($_FILES['chunk']['error'] ?? '?') . '). Please try again.');
 
     $tmpDir = sg_data_dir() . '/tmp';
-    $part = $tmpDir . '/' . $u['id'] . '_' . $uploadId . '.part';
-    if ($index === 0) {
-        @unlink($part);
-        if (random_int(1, 50) === 1) foreach (glob($tmpDir . '/*.part') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
-    }
-    elseif (!is_file($part)) fail('Upload was interrupted. Please upload this file again.');
+    if (random_int(1, 40) === 1) foreach (glob($tmpDir . '/*') ?: [] as $old) if (is_file($old) && filemtime($old) < time() - 86400) @unlink($old);
+    $base = $tmpDir . '/' . $u['id'] . '_' . $uploadId;
+    if (!move_uploaded_file($_FILES['chunk']['tmp_name'], "$base.$index.c")) fail('Could not save the upload part. Please try again.');
+
+    // Is this the last missing part? (lock: two parts can finish at the same moment)
+    $lock = fopen("$base.lock", 'c');
+    flock($lock, LOCK_EX);
+    $have = 0;
+    for ($i = 0; $i < $total; $i++) if (is_file("$base.$i.c")) $have++;
+    $mine = $have === $total && !is_file("$base.asm") && touch("$base.asm");
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    if (!$mine) out(['received' => true]);
+
+    $part = "$base.part";
     if ($total === 1) {
-        move_uploaded_file($_FILES['chunk']['tmp_name'], $part);   // single-part file: no copy needed
+        rename("$base.0.c", $part);
     } else {
-        $in = fopen($_FILES['chunk']['tmp_name'], 'rb');
-        $outF = fopen($part, 'ab');
-        stream_copy_to_stream($in, $outF);
-        fclose($in);
+        $outF = fopen($part, 'wb');
+        for ($i = 0; $i < $total; $i++) {
+            $in = fopen("$base.$i.c", 'rb');
+            stream_copy_to_stream($in, $outF);
+            fclose($in);
+            @unlink("$base.$i.c");
+        }
         fclose($outF);
     }
-    if ($index < $total - 1) out(['received' => $index + 1]);
-
-    // last part: send to SmugMug
+    @unlink("$base.lock");
+    @unlink("$base.asm");
     clearstatcache(true, $part);
-    if ($size > 0 && filesize($part) !== $size) { @unlink($part); fail('File was not received completely. Please upload it again.'); }
+    $got = (int)filesize($part);
+    if ($size > 0 && $got !== $size) { @unlink($part); fail('File was not received completely. Please upload it again.'); }
+
+    $isVideo = str_starts_with($type, 'video/') || preg_match('/\.(mp4|m4v|mov|avi|mts|m2ts|3gp|mkv|wmv)$/i', $name) ? 1 : 0;
+    ensure_folder((int)$g['id'], $folder);
+    db()->prepare("INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at, folder, state) VALUES (?, '', NULL, ?, ?, ?, NULL, ?, ?, 'uploading')")
+        ->execute([$g['id'], $name, $got, $isVideo, time(), $folder]);
+    $newId = (int)db()->lastInsertId();
+
     session_write_close();
     ignore_user_abort(true);
     @set_time_limit(0);
-    try {
-        $img = smug_upload_file($g['album_uri'], $part, $name, $type ?: 'application/octet-stream');
-        // No extra SmugMug call here: the thumbnail address is fetched the first time the photo is shown.
-        $isVideo = str_starts_with($type, 'video/') || preg_match('/\.(mp4|m4v|mov|avi|mts|m2ts|3gp|mkv|wmv)$/i', $name) ? 1 : 0;
-        db()->prepare('INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$g['id'], $img['ImageUri'], $img['AlbumImageUri'] ?? null, $name, filesize($part), $isVideo, null, time()]);
-        $newId = (int)db()->lastInsertId();
-    } finally {
-        @unlink($part);   // runs on success and on error (out() exits, so it must not be inside the try)
-    }
+    $early = respond_early(['done' => true, 'id' => $newId, 'background' => true]);
+    relay_to_smugmug($g, $newId, $part, $name, $type);
+    if ($early) exit;
+    $st = db()->prepare('SELECT state, error FROM media WHERE id = ?');
+    $st->execute([$newId]);
+    $row = $st->fetch();
+    if ($row && $row['state'] === 'failed') fail($row['error'] ?: 'Upload to cloud failed.', 502);
     out(['done' => true, 'id' => $newId]);
+}
+
+/** Send the answer to the browser now and keep running (LiteSpeed on Hostinger, or PHP-FPM). */
+function respond_early(array $data): bool {
+    $fn = function_exists('litespeed_finish_request') ? 'litespeed_finish_request' : (function_exists('fastcgi_finish_request') ? 'fastcgi_finish_request' : '');
+    if ($fn === '') return false;
+    $body = json_encode(['ok' => true] + $data);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . strlen($body));
+    echo $body;
+    $fn();
+    return true;
+}
+
+function relay_to_smugmug(array $g, int $mediaId, string $part, string $name, string $type): void {
+    try {
+        $img = null; $err = '';
+        for ($try = 1; $try <= 2 && !$img; $try++) {
+            try { $img = smug_upload_file($g['album_uri'], $part, $name, $type ?: 'application/octet-stream'); }
+            catch (Throwable $e) { $err = $e->getMessage(); if ($try < 2) sleep(3); }
+        }
+        $exists = db()->prepare('SELECT 1 FROM media WHERE id = ?');
+        $exists->execute([$mediaId]);
+        if (!$exists->fetchColumn()) {           // deleted by the user while it was being sent
+            if ($img) { try { smug_delete_image($img['AlbumImageUri'] ?? $img['ImageUri']); } catch (Throwable $e) {} }
+            return;
+        }
+        if ($img) {
+            db()->prepare("UPDATE media SET image_uri = ?, album_image_uri = ?, state = 'ready', error = NULL WHERE id = ?")
+                ->execute([$img['ImageUri'], $img['AlbumImageUri'] ?? null, $mediaId]);
+        } else {
+            db()->prepare("UPDATE media SET state = 'failed', error = ? WHERE id = ?")->execute([mb_substr($err ?: 'Upload to cloud failed.', 0, 300), $mediaId]);
+        }
+    } finally {
+        @unlink($part);
+    }
+}
+
+// ------------------------------------------------------------- folders inside a gallery
+function clean_folder(string $s): string {
+    $s = preg_replace('/[\x00-\x1F\x7F]+/u', '', $s);
+    $parts = array_filter(array_map('trim', preg_split('#[/\\\\]+#', $s)), fn($p) => $p !== '' && $p !== '.' && $p !== '..');
+    return mb_substr(implode(' / ', $parts), 0, 80);
+}
+
+function ensure_folder(int $galleryId, string $name): void {
+    if ($name === '') return;
+    db()->prepare('INSERT OR IGNORE INTO folders (gallery_id, name, created_at) VALUES (?, ?, ?)')->execute([$galleryId, $name, time()]);
+}
+
+function gallery_folders(int $galleryId, bool $readyOnly = false): array {
+    $st = db()->prepare("SELECT f.name, (SELECT COUNT(*) FROM media m WHERE m.gallery_id = f.gallery_id AND m.folder = f.name" . ($readyOnly ? " AND m.state = 'ready'" : '') . ") AS c
+        FROM folders f WHERE f.gallery_id = ? ORDER BY f.name COLLATE NOCASE");
+    $st->execute([$galleryId]);
+    return array_map(fn($r) => ['name' => $r['name'], 'count' => (int)$r['c']], $st->fetchAll());
+}
+
+function route_folder_create(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $name = clean_folder(str_in('name', 200));
+    if ($name === '') fail('Enter a folder name.');
+    ensure_folder((int)$g['id'], $name);
+    out(['name' => $name]);
+}
+
+function route_folder_rename(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $from = clean_folder(str_in('name', 200));
+    $to = clean_folder(str_in('to', 200));
+    if ($from === '' || $to === '') fail('Enter a folder name.');
+    ensure_folder((int)$g['id'], $to);
+    db()->prepare('UPDATE media SET folder = ? WHERE gallery_id = ? AND folder = ?')->execute([$to, $g['id'], $from]);
+    if ($from !== $to) db()->prepare('DELETE FROM folders WHERE gallery_id = ? AND name = ?')->execute([$g['id'], $from]);
+    out(['name' => $to]);
+}
+
+/** Deleting a folder keeps its files: they move back to the main gallery. */
+function route_folder_delete(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $name = clean_folder(str_in('name', 200));
+    db()->prepare("UPDATE media SET folder = '' WHERE gallery_id = ? AND folder = ?")->execute([$g['id'], $name]);
+    db()->prepare('DELETE FROM folders WHERE gallery_id = ? AND name = ?')->execute([$g['id'], $name]);
+    out();
+}
+
+function route_media_move(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $folder = clean_folder(str_in('folder', 200));
+    $ids = array_slice(array_values(array_filter(array_map('intval', (array)(input()['ids'] ?? [])))), 0, 5000);
+    if (!$ids) fail('Choose files to move.');
+    ensure_folder((int)$g['id'], $folder);
+    $q = implode(',', array_fill(0, count($ids), '?'));
+    db()->prepare("UPDATE media SET folder = ? WHERE gallery_id = ? AND id IN ($q)")->execute(array_merge([$folder, $g['id']], $ids));
+    out(['moved' => count($ids)]);
 }
 
 /** Media visible to its owner, or to whoever has the gallery share token (t). */
@@ -270,13 +397,20 @@ function media_access(bool $forDownload = false): array {
     exit('Not found');
 }
 
+function not_in_cloud_yet(array $m): void {
+    if ($m['image_uri'] !== '') return;
+    http_response_code(409);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('This file is still being sent to cloud storage. Please try again in a minute.');
+}
+
 const PLACEHOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#e9e3da"/><text x="150" y="155" font-family="sans-serif" font-size="16" fill="#8a8178" text-anchor="middle">Processing…</text></svg>';
 
 function route_thumb(): void {
     $m = media_access();
     session_write_close();
     $url = (string)$m['thumb_url'];
-    if ($url === '') {
+    if ($url === '' && $m['image_uri'] !== '') {
         $info = smug_image($m['image_uri']);
         $url = (string)($info['ThumbnailUrl'] ?? '');
         if ($url !== '') db()->prepare('UPDATE media SET thumb_url = ? WHERE id = ?')->execute([$url, $m['id']]);
@@ -290,6 +424,7 @@ function route_thumb(): void {
 function route_view(): void {
     $m = media_access();
     session_write_close();
+    not_in_cloud_yet($m);
     $url = smug_largest_url($m['image_uri'], (bool)$m['is_video']);
     if ($url === '') { header('Content-Type: text/plain; charset=utf-8'); exit('SmugMug is still processing this file (videos can take a few minutes). Please try again shortly.'); }
     header('Location: ' . $url, true, 302);
@@ -299,6 +434,7 @@ function route_view(): void {
 function route_download(): void {
     $m = media_access(true);
     session_write_close();
+    not_in_cloud_yet($m);
     smug_stream_original($m);
 }
 
@@ -308,7 +444,7 @@ function route_media_delete(): void {
     $st->execute([int_in('id'), $u['id']]);
     $m = $st->fetch();
     if (!$m) fail('File not found.', 404);
-    smug_delete_image($m['album_image_uri'] ?: $m['image_uri']);
+    if ($m['image_uri'] !== '') smug_delete_image($m['album_image_uri'] ?: $m['image_uri']);
     db()->prepare('DELETE FROM media WHERE id = ?')->execute([$m['id']]);
     out();
 }
@@ -398,11 +534,12 @@ function route_share(): void {
     $g = gallery_by_token();
     $owner = db()->prepare('SELECT name FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
-    $st = db()->prepare('SELECT m.id, m.is_video, m.file_name, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? ORDER BY m.id');
+    $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready' ORDER BY m.id");
     $st->execute([$g['id']]);
     out([
         'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1],
-        'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name']], $st->fetchAll()),
+        'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder']], $st->fetchAll()),
+        'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
     ]);
 }

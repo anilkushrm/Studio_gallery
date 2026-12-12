@@ -105,6 +105,17 @@ function db(): PDO {
     CREATE TABLE IF NOT EXISTS login_fails (ip TEXT NOT NULL, at INTEGER NOT NULL);
     ");
     try { $pdo->exec('ALTER TABLE galleries ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 1'); } catch (Throwable $e) {}
+    // Folders inside a gallery + background hand-off to SmugMug (state: uploading / ready / failed)
+    foreach (["ALTER TABLE media ADD COLUMN folder TEXT NOT NULL DEFAULT ''", "ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT 'ready'", 'ALTER TABLE media ADD COLUMN error TEXT'] as $sql) {
+        try { $pdo->exec($sql); } catch (Throwable $e) {}
+    }
+    $pdo->exec('CREATE TABLE IF NOT EXISTS folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (gallery_id, name)
+    )');
     if (!(int)$pdo->query('SELECT COUNT(*) FROM plans')->fetchColumn()) {
         $pdo->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, 1, 1)')
             ->execute(['Unlimited Monthly', 79900, 30, 'Unlimited', '']);

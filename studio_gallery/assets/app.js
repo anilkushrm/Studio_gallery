@@ -162,29 +162,71 @@
   }
 
   // ------------------------------------------------------------------ gallery
-  let galleryFilter = 'all';
+  let galleryFilter = 'all';          // all / photos / videos / selected
+  let galleryFolder = null;           // null = every file, '' = files not in a folder, 'Name' = one folder
+  let galleryShownId = 0;
+  let pickMode = false;
+  const picked = new Set();
+  let refreshTimer = 0;
+  const ALL = '\u0000all';
+
+  const busyNow = () => document.querySelector('.lb') || document.querySelector('dialog[open]');
+  function refreshGallerySoon(id, ms) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      if (location.hash !== '#/g/' + id) return;
+      if (busyNow()) return refreshGallerySoon(id, 3000);
+      renderGallery(id).catch(() => {});
+    }, ms);
+  }
+
   async function renderGallery(id) {
     const j = await api('gallery', { id });
     state.user = j.user;
-    const g = j.gallery, media = j.media;
-    const photos = media.filter((m) => !m.is_video).length, videos = media.length - photos;
-    const selected = media.filter((m) => m.selected);
-    const shown = media.filter((m) => galleryFilter === 'all' || (galleryFilter === 'photos' && !m.is_video) || (galleryFilter === 'videos' && m.is_video) || (galleryFilter === 'selected' && m.selected));
+    if (galleryShownId !== id) { galleryShownId = id; galleryFolder = null; pickMode = false; picked.clear(); }
+    const g = j.gallery, media = j.media, folders = j.folders;
+    if (galleryFolder && !folders.some((f) => f.name === galleryFolder)) galleryFolder = null;
+    const inScope = media.filter((m) => galleryFolder === null || m.folder === galleryFolder);
+    const ready = (m) => m.state === 'ready';
+    const photos = inScope.filter((m) => !m.is_video).length, videos = inScope.length - photos;
+    const selected = media.filter((m) => m.selected && ready(m));
+    const scopeSel = inScope.filter((m) => m.selected);
+    const shown = inScope.filter((m) => galleryFilter === 'all' || (galleryFilter === 'photos' && !m.is_video) || (galleryFilter === 'videos' && m.is_video) || (galleryFilter === 'selected' && m.selected));
+    const openable = shown.filter(ready);
     const dl = (m) => ({ ...m, download: `api.php?r=download&id=${m.id}`, view: `api.php?r=view&id=${m.id}` });
     const tab = (k, label, c) => `<a href="#" class="tab ${galleryFilter === k ? 'on' : ''}" data-f="${k}">${label} (${n(c)})</a>`;
     const canUpload = state.user.plan_active;
     const shareMsg = `Your photos from "${g.title}" are ready. View, select${g.allow_download ? ' and download' : ''} here: ${j.share_url}`;
+    const unfiled = media.filter((m) => m.folder === '').length;
+    const target = galleryFolder || '';
+    const targetLabel = target ? '📁 ' + esc(target) : 'Main gallery (no folder)';
+    const sending = media.filter((m) => m.state === 'uploading').length;
+    for (const pid of [...picked]) if (!media.some((m) => m.id === pid)) picked.delete(pid);
+    const fchip = (val, label, count, extra = '') => `<a href="#" class="fchip ${(val === ALL ? galleryFolder === null : galleryFolder === val) ? 'on' : ''}" data-folder="${esc(val)}" ${extra}>${label} <i>${n(count)}</i></a>`;
+    const tileHtml = (m) => {
+      const oi = openable.indexOf(m);
+      const status = m.state === 'uploading' ? '<div class="tstate">☁️ Saving to cloud…</div>'
+        : m.state === 'failed' ? `<div class="tstate bad" title="${esc(m.error)}">✗ Not saved<br><small>${esc(m.error)}</small></div>` : '';
+      return `<div class="tile ${m.selected ? 'selring' : ''} ${picked.has(m.id) ? 'picked' : ''} ${m.state !== 'ready' ? 'notready' : ''}" data-id="${m.id}" draggable="true">
+          <img loading="lazy" src="api.php?r=thumb&id=${m.id}${m.state === 'ready' ? '' : '&s=' + m.state}" alt="${esc(m.file_name)}" ${oi >= 0 ? `data-open="${oi}"` : ''} draggable="false">
+          ${m.is_video ? '<span class="play">▶</span><span class="vbadge">VIDEO</span>' : ''}${status}
+          ${pickMode ? `<span class="pick">${picked.has(m.id) ? '✓' : ''}</span>` : `<button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" title="Select for print">♥</button>`}
+          ${pickMode ? '' : `<div class="hov">${oi >= 0 ? `<a href="#" data-open="${oi}">View</a><a href="api.php?r=download&id=${m.id}">⬇</a>` : ''}<button data-move="${m.id}" title="Move to folder">📁 Move</button><button class="danger" data-del="${m.id}">Delete</button></div>`}
+          <div class="fname">${esc(m.file_name)}${galleryFolder === null && m.folder ? ' · 📁 ' + esc(m.folder) : ''}</div></div>`;
+    };
 
     $app.innerHTML = nav('g') + `<main class="wrap">
-      <div class="crumb"><a href="#/dashboard">My Galleries</a> / ${esc(g.title)}</div>
+      <div class="crumb"><a href="#/dashboard">My Galleries</a> / ${esc(g.title)}${galleryFolder ? ' / 📁 ' + esc(galleryFolder) : ''}</div>
       ${planBar()}
-      <div class="head"><div><h1>${esc(g.title)}</h1><p class="sub">${n(photos)} photos · ${n(videos)} videos · stored in cloud (SmugMug)</p></div>
-        <div class="btnrow"><button class="btn" id="dlAll">⬇ Download all</button><button class="btn" id="rename">Rename</button><button class="btn danger-outline" id="delG">Delete gallery</button></div></div>
+      <div class="head"><div><h1>${esc(g.title)}</h1><p class="sub">${n(media.filter((m) => !m.is_video).length)} photos · ${n(media.filter((m) => m.is_video).length)} videos · ${n(folders.length)} folders · stored in cloud (SmugMug)${sending ? ` · <b>${n(sending)} saving to cloud…</b>` : ''}</p></div>
+        <div class="btnrow"><button class="btn" id="dlAll">⬇ Download ${galleryFolder !== null ? 'this folder' : 'all'}</button><button class="btn" id="rename">Rename</button><button class="btn danger-outline" id="delG">Delete gallery</button></div></div>
       <div class="two">
         <section class="panel"><h4>Upload photos &amp; videos</h4>
           ${canUpload ? `<label class="drop" id="drop"><input type="file" id="files" multiple accept="image/*,video/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2">
-            <b>Drag &amp; drop files here</b> or <u>browse</u><br><small>Photos and videos of any size — uploaded straight to cloud storage</small></label>
-            <div class="prog" id="prog"></div>` : '<div class="flash warn">Your plan is not active. <a href="#/plan">Buy a plan</a> to upload.</div>'}
+            <b>Drag &amp; drop photos, videos or whole folders here</b> or <u>browse files</u><br><small>Uploading into: <b>${targetLabel}</b> · folders you drop keep their names</small></label>
+            <div class="btnrow" style="margin-top:10px"><label class="btn sm">📁 Upload a whole folder<input type="file" id="dirs" webkitdirectory multiple hidden></label>
+            <span class="muted small">Files go up 6 parts at a time, then the server saves them to SmugMug in the background.</span></div>`
+            : '<div class="flash warn">Your plan is not active. <a href="#/plan">Buy a plan</a> to upload.</div>'}
         </section>
         <section class="panel"><h4>Share with client</h4>
           <div class="linkrow"><input readonly value="${esc(j.share_url)}" id="shareUrl"><button class="btn sm" id="copy">Copy</button>
@@ -199,107 +241,305 @@
         </section>
       </div>
       <section class="panel" style="margin-bottom:22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-        <span style="font-size:30px">📁</span><div><b style="font-size:16px">Selected</b> <span class="chip sel">♥ ${n(selected.length)}</span><br>
+        <span style="font-size:30px">❤️</span><div><b style="font-size:16px">Selected</b> <span class="chip sel">♥ ${n(selected.length)}</span><br>
         <span class="muted">Photos marked for print (by your client or by you). Download them all into one folder named “${esc(g.title)} - Selected”.</span></div>
         <div class="sp"></div><a class="btn sm" href="#" data-f="selected" id="openSel">Open</a>
         <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ Names list (.txt)</a>
         <button class="btn sm gold" id="dlSel" ${selected.length ? '' : 'disabled'}>⬇ Download all selected</button>
       </section>
-      <div class="tabs">${tab('all', 'All', media.length)}${tab('photos', 'Photos', photos)}${tab('videos', 'Videos', videos)}${tab('selected', '📁 Selected', selected.length)}
-        <div class="sp"></div><span class="muted hide-sm">Tap ♥ to select / deselect for print · click a photo to view</span></div>
-      ${shown.length ? `<div class="grid" id="grid">${shown.map((m, i) => `<div class="tile ${m.selected ? 'selring' : ''}" data-i="${i}">
-          <img loading="lazy" src="api.php?r=thumb&id=${m.id}" alt="${esc(m.file_name)}" data-open="${i}" style="cursor:zoom-in">
-          ${m.is_video ? '<span class="play">▶</span><span class="vbadge">VIDEO</span>' : ''}
-          <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" title="Select for print">♥</button>
-          <div class="hov"><a href="#" data-open="${i}">View</a><a href="api.php?r=download&id=${m.id}">⬇ Download</a><button class="danger" data-del="${m.id}">Delete</button></div>
-          <div class="fname">${esc(m.file_name)}</div></div>`).join('')}</div>`
-        : `<div class="empty">${galleryFilter === 'selected' ? 'No photos selected yet.' : 'Nothing here yet. Upload photos above.'}</div>`}
+      <div class="folders" id="folders">
+        ${fchip(ALL, '🗂 All files', media.length)}
+        ${folders.length ? fchip('', '🏠 Main (no folder)', unfiled, 'data-drop="1"') : ''}
+        ${folders.map((f) => fchip(f.name, '📁 ' + esc(f.name), f.count, 'data-drop="1"')).join('')}
+        <button class="fchip add" id="newFolder">＋ New folder</button>
+        ${galleryFolder ? '<span class="sp"></span><button class="btn sm" id="renFolder">Rename folder</button><button class="btn sm danger-outline" id="delFolder">Delete folder</button>' : ''}
+      </div>
+      ${folders.length && !pickMode ? '<p class="muted small" style="margin:-6px 0 12px">Tip: drag photos onto a folder above to move them, or use “☑ Select” to move many at once.</p>' : ''}
+      <div class="tabs">${tab('all', 'All', inScope.length)}${tab('photos', 'Photos', photos)}${tab('videos', 'Videos', videos)}${tab('selected', '♥ Selected', scopeSel.length)}
+        <div class="sp"></div>${inScope.length ? `<button class="btn sm ${pickMode ? 'pri' : ''}" id="pickBtn">${pickMode ? 'Done' : '☑ Select'}</button>` : ''}</div>
+      ${pickMode ? `<div class="pickbar"><b>${n(picked.size)} chosen</b><button class="btn sm" id="pickAll">Choose all shown</button><button class="btn sm" id="pickNone">Clear</button><span class="sp"></span>
+        <button class="btn sm gold" id="pickMove" ${picked.size ? '' : 'disabled'}>📁 Move to folder…</button><button class="btn sm danger-outline" id="pickDel" ${picked.size ? '' : 'disabled'}>Delete</button></div>` : ''}
+      ${shown.length ? `<div class="grid" id="grid">${shown.map(tileHtml).join('')}</div>`
+        : `<div class="empty">${galleryFilter === 'selected' ? 'No photos selected yet.' : galleryFolder !== null ? 'This folder is empty. Upload files here, or drag photos onto the folder.' : 'Nothing here yet. Upload photos above.'}</div>`}
     </main>`;
     bindNav();
 
     const $ = (s) => document.getElementById(s);
-    document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); galleryFilter = a.dataset.f; renderGallery(id); }));
+    const rerender = () => renderGallery(id);
+    document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); galleryFilter = a.dataset.f; rerender(); }));
+    document.querySelectorAll('.fchip[data-folder]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault(); galleryFolder = a.dataset.folder === ALL ? null : a.dataset.folder; galleryFilter = 'all'; rerender();
+    }));
     $('copy').onclick = () => SG.copy(j.share_url);
-    $('dlAll').onclick = () => SG.downloadMany(media.map(dl), g.title);
+    $('dlAll').onclick = () => SG.downloadMany(inScope.filter(ready).map(dl), galleryFolder ? g.title + ' - ' + galleryFolder.replace(/ \/ /g, ' - ') : g.title);
     $('dlSel').onclick = () => SG.downloadMany(selected.map(dl), g.title + ' - Selected');
     $('rename').onclick = () => modal(`<form><h3>Rename gallery</h3><input name="title" required maxlength="60" value="${esc(g.title)}">
       <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`, (d) => {
-      d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await api('gallery_rename', { id, title: d.querySelector('input').value }); d.close(); renderGallery(id); } catch (err) { toast(err.message, true); } });
+      d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await api('gallery_rename', { id, title: d.querySelector('input').value }); d.close(); rerender(); } catch (err) { toast(err.message, true); } });
     });
     $('delG').onclick = async () => {
       if (!confirm(`Delete “${g.title}”? All its photos and videos will also be deleted from cloud storage. This cannot be undone.`)) return;
       try { await api('gallery_delete', { id }); toast('Gallery deleted'); go('#/dashboard'); } catch (err) { toast(err.message, true); }
     };
-    $('unlock') && ($('unlock').onclick = async () => { await api('gallery_unlock', { id }); toast('Client can change the selection again'); renderGallery(id); });
-    $('newlink').onclick = async () => { if (!confirm('Old link will stop working. Continue?')) return; await api('gallery_newlink', { id }); toast('New link created'); renderGallery(id); };
-    $('allowDl').onchange = async (e) => { await api('gallery_download_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client can download now' : 'Client download turned off'); renderGallery(id); };
+    $('unlock') && ($('unlock').onclick = async () => { await api('gallery_unlock', { id }); toast('Client can change the selection again'); rerender(); });
+    $('newlink').onclick = async () => { if (!confirm('Old link will stop working. Continue?')) return; await api('gallery_newlink', { id }); toast('New link created'); rerender(); };
+    $('allowDl').onchange = async (e) => { await api('gallery_download_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client can download now' : 'Client download turned off'); rerender(); };
 
+    // ---- folders
+    const askName = (title, value, cb) => modal(`<form><h3>${title}</h3><input name="name" required maxlength="80" value="${esc(value)}" placeholder="e.g. Haldi, Mehndi, Wedding, Reception">
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`, (d) => {
+      const inp = d.querySelector('input'); inp.select();
+      d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await cb(inp.value.trim()); d.close(); } catch (err) { toast(err.message, true); } });
+    });
+    $('newFolder').onclick = () => askName('New folder', '', async (name) => { const r = await api('folder_create', { gallery: id, name }); galleryFolder = r.name; galleryFilter = 'all'; toast('Folder created — upload or drag photos into it'); rerender(); });
+    $('renFolder') && ($('renFolder').onclick = () => askName('Rename folder', galleryFolder, async (to) => { const r = await api('folder_rename', { gallery: id, name: galleryFolder, to }); galleryFolder = r.name; rerender(); }));
+    $('delFolder') && ($('delFolder').onclick = async () => {
+      if (!confirm(`Delete folder “${galleryFolder}”? Its files are NOT deleted — they move back to the main gallery.`)) return;
+      try { await api('folder_delete', { gallery: id, name: galleryFolder }); galleryFolder = null; toast('Folder removed, files kept'); rerender(); } catch (err) { toast(err.message, true); }
+    });
+    const moveTo = async (ids, folder) => {
+      try { await api('media_move', { gallery: id, ids, folder }); toast(`Moved ${ids.length} file${ids.length > 1 ? 's' : ''} to ${folder ? '“' + folder + '”' : 'Main'}`); picked.clear(); rerender(); }
+      catch (err) { toast(err.message, true); }
+    };
+    const chooseFolder = (ids) => modal(`<form><h3>Move ${n(ids.length)} file${ids.length > 1 ? 's' : ''} to…</h3>
+      <div class="flist">${['', ...folders.map((f) => f.name)].map((f, i) => `<label class="fopt"><input type="radio" name="f" value="${esc(f)}" ${i === 0 && !folders.length ? 'checked' : ''}> ${f ? '📁 ' + esc(f) : '🏠 Main (no folder)'}</label>`).join('')}
+      <label class="fopt"><input type="radio" name="f" value="${ALL}"> ＋ New folder: <input name="nf" maxlength="80" placeholder="Folder name" style="margin:0;flex:1"></label></div>
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Move</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      f.nf.addEventListener('focus', () => { f.querySelector(`input[value="${ALL}"]`).checked = true; });
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const choice = f.querySelector('input[name=f]:checked');
+        if (!choice) return toast('Choose a folder', true);
+        const dest = choice.value === ALL ? f.nf.value.trim() : choice.value;
+        if (choice.value === ALL && !dest) return toast('Type the new folder name', true);
+        d.close(); moveTo(ids, dest);
+      });
+    });
+
+    // ---- select many
+    $('pickBtn') && ($('pickBtn').onclick = () => { pickMode = !pickMode; picked.clear(); rerender(); });
+    $('pickAll') && ($('pickAll').onclick = () => { shown.forEach((m) => picked.add(m.id)); rerender(); });
+    $('pickNone') && ($('pickNone').onclick = () => { picked.clear(); rerender(); });
+    $('pickMove') && ($('pickMove').onclick = () => chooseFolder([...picked]));
+    $('pickDel') && ($('pickDel').onclick = async () => {
+      if (!confirm(`Delete ${picked.size} file(s) from the website and cloud storage?`)) return;
+      let ok = 0;
+      for (const mid of [...picked]) { try { await api('media_delete', { id: mid }); ok++; } catch (err) { toast(err.message, true); } }
+      toast(`Deleted ${ok} file(s)`); picked.clear(); rerender();
+    });
+
+    // ---- drag photos onto a folder chip
     const grid = $('grid');
+    if (grid) {
+      grid.addEventListener('dragstart', (e) => {
+        const t = e.target.closest('.tile'); if (!t) return;
+        const mid = Number(t.dataset.id);
+        const ids = picked.has(mid) ? [...picked] : [mid];
+        e.dataTransfer.setData('application/x-sg-media', JSON.stringify(ids));
+        e.dataTransfer.effectAllowed = 'move';
+        document.body.classList.add('dragging-media');
+      });
+      grid.addEventListener('dragend', () => document.body.classList.remove('dragging-media'));
+    }
+    document.querySelectorAll('.fchip[data-drop]').forEach((c) => {
+      c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-sg-media')) { e.preventDefault(); c.classList.add('over'); } });
+      c.addEventListener('dragleave', () => c.classList.remove('over'));
+      c.addEventListener('drop', (e) => {
+        const raw = e.dataTransfer.getData('application/x-sg-media'); if (!raw) return;
+        e.preventDefault(); c.classList.remove('over'); moveTo(JSON.parse(raw), c.dataset.folder);
+      });
+    });
+
     if (grid) grid.addEventListener('click', async (e) => {
-      const sel = e.target.closest('[data-sel]'), del = e.target.closest('[data-del]'), open = e.target.closest('[data-open]');
+      const tile = e.target.closest('.tile');
+      if (pickMode && tile) { const mid = Number(tile.dataset.id); picked.has(mid) ? picked.delete(mid) : picked.add(mid); return rerender(); }
+      const sel = e.target.closest('[data-sel]'), del = e.target.closest('[data-del]'), open = e.target.closest('[data-open]'), mv = e.target.closest('[data-move]');
       if (sel) {
-        try { await api('owner_toggle', { id: Number(sel.dataset.sel) }); renderGallery(id); } catch (err) { toast(err.message, true); }
+        try { await api('owner_toggle', { id: Number(sel.dataset.sel) }); rerender(); } catch (err) { toast(err.message, true); }
+      } else if (mv) {
+        chooseFolder([Number(mv.dataset.move)]);
       } else if (del) {
         if (!confirm('Delete this file from the website and cloud storage?')) return;
-        try { await api('media_delete', { id: Number(del.dataset.del) }); toast('Deleted'); renderGallery(id); } catch (err) { toast(err.message, true); }
+        try { await api('media_delete', { id: Number(del.dataset.del) }); toast('Deleted'); rerender(); } catch (err) { toast(err.message, true); }
       } else if (open) {
         e.preventDefault();
-        SG.lightbox(shown.map(dl), Number(open.dataset.open), {
+        SG.lightbox(openable.map(dl), Number(open.dataset.open), {
           select: async (it) => { const r = await api('owner_toggle', { id: it.id }); it.selected = r.selected; const m = media.find((x) => x.id === it.id); if (m) m.selected = r.selected; },
         });
-        document.querySelector('.lb').addEventListener('click', (ev) => { if (ev.target.closest('[data-a=x]') || ev.target.classList.contains('lb')) renderGallery(id); });
+        document.querySelector('.lb').addEventListener('click', (ev) => { if (ev.target.closest('[data-a=x]') || ev.target.classList.contains('lb')) rerender(); });
       }
     });
-    if (canUpload) setupUpload(id, j.chunk_size);
+
+    if (canUpload) bindUploadInputs(id, j.chunk_size, target);
+    if (sending) refreshGallerySoon(id, 5000);
   }
 
-  // Chunked upload: each file is sent in parts, so big videos work on normal hosting too.
-  function setupUpload(galleryId, chunkSize) {
-    const drop = document.getElementById('drop'), input = document.getElementById('files'), prog = document.getElementById('prog');
-    let queue = [], running = 0, done = 0;
-    const add = (files) => {
-      for (const f of files) {
-        const row = document.createElement('div'); row.className = 'pi';
-        row.innerHTML = `<span title="${esc(f.name)}">${esc(f.name)}</span><div class="bar"><i></i></div><span class="st">Waiting</span>`;
-        prog.appendChild(row); queue.push({ f, row });
-      }
-      window.onbeforeunload = () => 'Uploads are still running';
-      pump();
-    };
-    const pump = () => {
-      // 4 files at a time: while one file is being handed to SmugMug, the others keep your internet busy
-      while (running < 4 && queue.length) send(queue.shift());
-      if (!running && !queue.length) { window.onbeforeunload = null; if (done) setTimeout(() => renderGallery(galleryId), 800); }
-    };
-    async function send({ f, row }) {
-      running++;
-      const bar = row.querySelector('i'), st = row.querySelector('.st');
-      const total = Math.max(1, Math.ceil(f.size / chunkSize));
-      const uploadId = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      try {
-        for (let i = 0; i < total; i++) {
-          const fd = new FormData();
-          Object.entries({ gallery: galleryId, upload_id: uploadId, index: i, total, name: f.name, size: f.size, type: f.type || guessType(f.name) }).forEach(([k, v]) => fd.append(k, v));
-          fd.append('chunk', f.slice(i * chunkSize, Math.min(f.size, (i + 1) * chunkSize)), 'chunk');
-          let tries = 0;
-          for (;;) {
-            try { await api('upload_chunk', fd); break; }
-            catch (err) { if (err.code === 'NET' && ++tries < 3) { await new Promise((r) => setTimeout(r, 2000 * tries)); continue; } throw err; }
-          }
-          const p = Math.round(((i + 1) / total) * 100);
-          bar.style.width = p + '%'; st.textContent = i + 1 < total ? p + '%' : 'Saving…';
-        }
-        bar.className = 'ok'; st.textContent = '✓ Done'; st.className = 'st ok'; done++;
-      } catch (err) {
-        bar.style.width = '100%'; bar.className = 'bad'; st.textContent = '✗ Failed'; st.className = 'st bad'; row.title = err.message; toast(f.name + ': ' + err.message, true);
-      }
-      running--; pump();
+  // ------------------------------------------------------------------ uploads
+  // Files are cut into parts and up to 6 parts travel at the same time (several files, or several parts of one
+  // big video). The queue lives outside the page, so uploads keep going while you switch folders or galleries.
+  const RAW_EXT = /\.(heic|heif|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i;
+  const isMedia = (f) => !f.name.startsWith('.') && (/^(image|video)\//.test(f.type) || RAW_EXT.test(f.name) || /\.(mp4|m4v|mov|avi|mts|m2ts|3gp|mkv|wmv|jpe?g|png|tiff?)$/i.test(f.name));
+  const guessType = (name) => /\.(mp4|m4v)$/i.test(name) ? 'video/mp4' : /\.mov$/i.test(name) ? 'video/quicktime' : /\.(mts|m2ts)$/i.test(name) ? 'video/mp2t'
+    : /\.(avi|mkv|wmv|3gp)$/i.test(name) ? 'video/x-msvideo' : /\.(jpe?g)$/i.test(name) ? 'image/jpeg' : /\.png$/i.test(name) ? 'image/png' : RAW_EXT.test(name) ? 'image/x-raw' : 'application/octet-stream';
+  const joinFolder = (a, b) => [a, b].filter(Boolean).join(' / ');
+
+  const UP = { files: [], active: [], reqs: 0, MAXREQ: 6, MAXFILES: 4, sent: 0, total: 0, done: 0, failed: 0, t0: 0, sentAt: [], panel: null };
+
+  function upPanel() {
+    if (UP.panel && document.body.contains(UP.panel)) return UP.panel;
+    const p = document.createElement('div'); p.id = 'upq';
+    p.innerHTML = `<div class="uph"><b id="upTitle">Uploading…</b><span class="sp"></span><span id="upSpeed" class="muted"></span><button id="upMin" title="Hide list">▾</button><button id="upClose" title="Close" hidden>✕</button></div>
+      <div class="bar"><i id="upBar"></i></div><div class="upl" id="upList"></div>`;
+    document.body.appendChild(p);
+    p.querySelector('#upMin').onclick = () => p.classList.toggle('min');
+    p.querySelector('#upClose').onclick = () => { p.remove(); UP.panel = null; UP.files = []; UP.sent = UP.total = UP.done = UP.failed = 0; };
+    UP.panel = p; return p;
+  }
+  function upStatus() {
+    const p = upPanel();
+    const left = UP.files.filter((f) => !f.finished).length;
+    p.querySelector('#upTitle').textContent = left ? `Uploading · ${n(UP.files.length - left)} of ${n(UP.files.length)} done` : `✓ ${n(UP.done)} uploaded${UP.failed ? ` · ✗ ${n(UP.failed)} failed` : ''}`;
+    p.querySelector('#upBar').style.width = (UP.total ? Math.round((UP.sent / UP.total) * 100) : 0) + '%';
+    const now = Date.now(); UP.sentAt = UP.sentAt.filter((x) => now - x[0] < 5000);
+    const win = UP.sentAt.reduce((s, x) => s + x[1], 0) / 5;
+    p.querySelector('#upSpeed').textContent = left && win ? SG.bytes(win) + '/s' : '';
+    p.querySelector('#upClose').hidden = !!left;
+    window.onbeforeunload = left ? () => 'Uploads are still running' : null;
+  }
+
+  function enqueue(galleryId, chunkSize, items) {
+    const list = upPanel().querySelector('#upList');
+    let skipped = 0;
+    for (const { file, folder } of items) {
+      if (!isMedia(file)) { skipped++; continue; }
+      const parts = Math.max(1, Math.ceil(file.size / chunkSize));
+      const row = document.createElement('div'); row.className = 'pi';
+      row.innerHTML = `<span title="${esc((folder ? folder + ' / ' : '') + file.name)}">${folder ? '<small class="muted">📁 ' + esc(folder) + ' / </small>' : ''}${esc(file.name)}</span><div class="bar"><i></i></div><span class="st">Waiting</span>`;
+      list.appendChild(row);
+      UP.files.push({ file, folder, galleryId, chunkSize, parts, next: 0, inflight: 0, got: 0, loaded: new Array(parts).fill(0), finished: false, row,
+        uploadId: [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('') });
+      UP.total += file.size;
     }
-    const guessType = (name) => /\.(mp4|m4v)$/i.test(name) ? 'video/mp4' : /\.mov$/i.test(name) ? 'video/quicktime' : /\.(jpe?g)$/i.test(name) ? 'image/jpeg' : 'application/octet-stream';
-    input.onchange = () => { add([...input.files]); input.value = ''; };
-    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-    drop.addEventListener('drop', (e) => add([...e.dataTransfer.files]));
+    if (skipped) toast(`${skipped} file(s) skipped — only photos and videos can be uploaded`, true);
+    upStatus(); pump();
+  }
+
+  function pump() {
+    for (;;) {
+      if (UP.reqs >= UP.MAXREQ) return;
+      UP.active = UP.active.filter((f) => !f.finished);
+      let f = UP.active.find((x) => x.next < x.parts);
+      if (!f) {
+        if (UP.active.length >= UP.MAXFILES) return;
+        f = UP.files.find((x) => !x.finished && !x.started);
+        if (!f) return;
+        f.started = true; UP.active.push(f);
+        f.row.querySelector('.st').textContent = '0%';
+      }
+      sendPart(f, f.next++);
+    }
+  }
+
+  function xhrPart(fd, onProgress) {
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', 'api.php?r=upload_chunk');
+      x.setRequestHeader('X-CSRF', SG.csrf);
+      x.timeout = 15 * 60 * 1000;
+      x.upload.onprogress = (e) => onProgress(e.loaded);
+      x.onload = () => {
+        let j = null; try { j = JSON.parse(x.responseText); } catch {}
+        if (j && j.ok) return resolve(j);
+        if (j) return reject(Object.assign(new Error(j.error || 'Upload failed'), { code: j.code, status: x.status }));
+        reject(Object.assign(new Error('Server busy (HTTP ' + x.status + ')'), { code: 'NET' }));
+      };
+      x.onerror = x.ontimeout = () => reject(Object.assign(new Error('Network problem. Please check your internet.'), { code: 'NET' }));
+      x.send(fd);
+    });
+  }
+
+  async function sendPart(f, i) {
+    UP.reqs++; f.inflight++;
+    const st = f.row.querySelector('.st'), bar = f.row.querySelector('i');
+    const start = i * f.chunkSize, blob = f.file.slice(start, Math.min(f.file.size, start + f.chunkSize));
+    let tries = 0;
+    try {
+      for (;;) {
+        const fd = new FormData();
+        Object.entries({ gallery: f.galleryId, upload_id: f.uploadId, index: i, total: f.parts, name: f.file.name, size: f.file.size, type: f.file.type || guessType(f.file.name), folder: f.folder })
+          .forEach(([k, v]) => fd.append(k, v));
+        fd.append('chunk', blob, 'chunk');
+        try {
+          const r = await xhrPart(fd, (loaded) => {
+            const d = loaded - f.loaded[i]; f.loaded[i] = loaded; UP.sent += d; UP.sentAt.push([Date.now(), d]);
+            const p = Math.min(99, Math.round((f.loaded.reduce((a, b) => a + b, 0) / f.file.size) * 100));
+            bar.style.width = p + '%'; st.textContent = p + '%';
+          });
+          f.got++;
+          if (r.done) { finish(f, true); }
+          else if (f.got === f.parts && !f.finished) { st.textContent = 'Joining…'; }
+          break;
+        } catch (err) {
+          UP.sent -= f.loaded[i]; f.loaded[i] = 0;
+          if ((err.code === 'NET' || err.status >= 500 && err.status !== 502) && ++tries < 5) { st.textContent = 'Retrying…'; await new Promise((r) => setTimeout(r, 1500 * tries)); continue; }
+          throw err;
+        }
+      }
+    } catch (err) {
+      finish(f, false, err.message);
+    } finally {
+      UP.reqs--; f.inflight--;
+      if (!f.finished && f.got === f.parts && f.inflight === 0) finish(f, false, 'Upload did not complete. Please upload this file again.');
+      upStatus(); pump();
+    }
+  }
+
+  function finish(f, ok, msg = '') {
+    if (f.finished) return;
+    f.finished = true;
+    const st = f.row.querySelector('.st'), bar = f.row.querySelector('i');
+    bar.style.width = '100%';
+    if (ok) { UP.done++; bar.className = 'ok'; st.textContent = '✓ Done'; st.className = 'st ok'; f.row.classList.add('done'); }
+    else {
+      UP.failed++; f.next = f.parts; bar.className = 'bad'; st.textContent = '✗ Failed'; st.className = 'st bad'; f.row.title = msg;
+      toast(f.file.name + ': ' + msg, true);
+    }
+    UP.sent += f.file.size - f.loaded.reduce((a, b) => a + b, 0); f.loaded.fill(0); f.loaded[0] = f.file.size;
+    upStatus();
+    if (ok && location.hash === '#/g/' + f.galleryId) refreshGallerySoon(f.galleryId, 1500);
+  }
+
+  // Walk dropped folders (Chrome, Edge, Safari, Firefox) and keep each file's folder path
+  async function droppedItems(dt) {
+    const entries = [...(dt.items || [])].filter((i) => i.kind === 'file').map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    if (!entries.length) return [...dt.files].map((file) => ({ file, dir: '' }));
+    const out = [];
+    const walk = async (entry, path) => {
+      if (entry.isFile) { try { out.push({ file: await new Promise((res, rej) => entry.file(res, rej)), dir: path }); } catch {} return; }
+      if (!entry.isDirectory) return;
+      const sub = path ? path + '/' + entry.name : entry.name, reader = entry.createReader();
+      for (;;) { const batch = await new Promise((res, rej) => reader.readEntries(res, rej)); if (!batch.length) break; for (const e of batch) await walk(e, sub); }
+    };
+    for (const e of entries) await walk(e, '');
+    return out;
+  }
+
+  function bindUploadInputs(galleryId, chunkSize, target) {
+    const drop = document.getElementById('drop'), input = document.getElementById('files'), dirs = document.getElementById('dirs');
+    const add = (list) => enqueue(galleryId, chunkSize, list.map(({ file, dir }) => ({ file, folder: joinFolder(target, dir) })));
+    input.onchange = () => { add([...input.files].map((file) => ({ file, dir: '' }))); input.value = ''; };
+    dirs.onchange = () => { add([...dirs.files].map((file) => ({ file, dir: (file.webkitRelativePath || '').split('/').slice(0, -1).join('/') }))); dirs.value = ''; };
+    const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { if (!isFiles(e)) return; e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
+    drop.addEventListener('drop', async (e) => {
+      if (!isFiles(e)) return;
+      e.preventDefault();
+      const items = await droppedItems(e.dataTransfer);
+      if (!items.length) return toast('No files found in what you dropped', true);
+      add(items);
+    });
   }
 
   // ------------------------------------------------------------------ selections overview
