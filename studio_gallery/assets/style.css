@@ -186,3 +186,55 @@ textarea{resize:vertical}
   .cgrid .tile{aspect-ratio:1/1}
   .tbl th:nth-child(4),.tbl td:nth-child(4){display:none}
 }
+
+/* ===== PHP version additions ===== */
+[hidden]{display:none!important}
+.hdr-actions{display:flex;align-items:center;gap:12px}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:10px;font-weight:600;z-index:100;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:92vw}
+.toast.err{background:#8e2a25}
+.loading{padding:80px;text-align:center;color:var(--muted)}
+.planbar{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 18px;margin-bottom:22px}
+.planbar.expired{background:#fff6ea;border-color:#f1d7a8}
+.planbar b{font-size:15px}
+.plans{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:20px;margin-top:20px}
+.plan{background:#fff;border:2px solid var(--line);border-radius:18px;padding:26px;display:flex;flex-direction:column;gap:10px}
+.plan.best{border-color:var(--gold);box-shadow:0 12px 30px rgba(184,135,59,.15)}
+.plan h3{font-size:18px}
+.price{font-size:38px;font-weight:800;letter-spacing:-1px}
+.price small{font-size:15px;color:var(--muted);font-weight:500;letter-spacing:0}
+.plan ul{list-style:none;display:grid;gap:8px;margin:8px 0 14px;color:#3d3940}
+.plan li::before{content:"✓ ";color:var(--green);font-weight:800}
+.plan .btn{justify-content:center;margin-top:auto}
+.switch{display:inline-flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;margin:0;font-size:13px}
+.switch input{appearance:none;-webkit-appearance:none;width:42px;height:24px;border-radius:99px;background:#d8d2c8;position:relative;cursor:pointer;transition:background .15s;padding:0;border:0;flex-shrink:0}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.switch input:checked{background:var(--green)}
+.switch input:checked::after{left:21px}
+.switch input:focus{outline:2px solid #e2c48f}
+.dl-row{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.dl-row .muted{font-size:12px}
+.lb{position:fixed;inset:0;background:rgba(10,9,12,.94);z-index:90;display:flex;align-items:center;justify-content:center}
+.lb img,.lb video{max-width:94vw;max-height:84vh;object-fit:contain;border-radius:6px}
+.lb .lb-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:14px 18px;color:#fff}
+.lb .lb-top .sp{flex:1}
+.lb .lb-btn{background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;white-space:nowrap}
+.lb .lb-btn.on{background:var(--red)}
+.lb .nav-l,.lb .nav-r{position:absolute;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.14);color:#fff;border:0;width:48px;height:48px;border-radius:50%;font-size:22px;cursor:pointer}
+.lb .nav-l{left:14px}.lb .nav-r{right:14px}
+.tile .dl{position:absolute;left:8px;top:8px;width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.92);display:grid;place-items:center;font-size:15px;text-decoration:none;color:var(--ink)}
+/* admin */
+.admin-tabs{display:flex;gap:6px;margin:6px 0 22px;flex-wrap:wrap}
+.admin-tabs a{padding:9px 16px;border-radius:99px;font-weight:600;color:var(--muted);background:#fff;border:1px solid var(--line);text-decoration:none}
+.admin-tabs a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tbl-wrap{overflow-x:auto;border-radius:14px}
+.tbl td .sub2{color:var(--muted);font-size:12px}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+.form-grid .full{grid-column:1/-1}
+.hint{color:var(--muted);font-size:12px;margin-top:6px}
+.copybox{display:flex;gap:8px}
+.copybox input{font-size:12px;background:#fcfaf7;color:var(--muted)}
+.searchbar{display:flex;gap:10px;margin-bottom:14px}
+.searchbar input{max-width:360px}
+.pwbox{font-family:ui-monospace,Menlo,monospace;font-size:22px;font-weight:700;background:#f6f3ef;border-radius:10px;padding:14px;text-align:center;letter-spacing:2px;margin:14px 0;user-select:all}
+.badge-admin{background:var(--ink);color:#fff}
+@media (max-width:760px){.form-grid{grid-template-columns:1fr}.planbar{flex-wrap:wrap}}

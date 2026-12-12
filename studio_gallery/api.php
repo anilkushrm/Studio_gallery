@@ -1,0 +1,664 @@
+<?php
+/**
+ * Studio Gallery – JSON API used by index.html (users), share.html (clients) and admin.html (admin).
+ * Route: api.php?r=<route>
+ */
+define('SG', 1);
+require __DIR__ . '/lib/core.php';
+require __DIR__ . '/lib/smugmug.php';
+require __DIR__ . '/lib/razorpay.php';
+
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+
+// ================================================================= public
+
+function route_me(): void {
+    $u = current_user();
+    if (!admin_exists()) setup_code();   // writes SETUP_CODE.txt into the private data folder on first visit
+    out([
+        'user' => $u ? public_user($u) : null,
+        'csrf' => $_SESSION['csrf'],
+        'site' => site_info(),
+        'setup_needed' => !admin_exists(),
+    ]);
+}
+
+function site_info(): array {
+    return [
+        'name' => setting('site_name', 'Studio Gallery'),
+        'support_whatsapp' => setting('support_whatsapp'),
+        'support_email' => setting('support_email'),
+        'support_phone' => setting('support_phone'),
+        'trial_days' => (int)setting('trial_days', '0'),
+        'smug_connected' => smug_connected(),
+        'payments_ready' => rz_ready(),
+    ];
+}
+
+function route_plans(): void {
+    $rows = db()->query('SELECT id, name, price_paise, days, storage, description FROM plans WHERE active = 1 ORDER BY sort, price_paise')->fetchAll();
+    out(['plans' => array_map(fn($p) => ['id' => (int)$p['id'], 'price_paise' => (int)$p['price_paise'], 'days' => (int)$p['days']] + $p, $rows)]);
+}
+
+function route_register(): void {
+    $name = str_in('name', 80);
+    $email = strtolower(str_in('email', 120));
+    $phone = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
+    $pass = (string)(input()['password'] ?? '');
+    if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Please enter your name and a valid email.');
+    if (strlen(preg_replace('/\D/', '', $phone)) < 10) fail('Please enter a valid mobile number.');
+    if (strlen($pass) < 6) fail('Password must be at least 6 characters.');
+    $st = db()->prepare('SELECT 1 FROM users WHERE email = ?');
+    $st->execute([$email]);
+    if ($st->fetchColumn()) fail('An account with this email already exists. Please log in.');
+    $trial = max(0, (int)setting('trial_days', '0'));
+    db()->prepare('INSERT INTO users (email, name, phone, pass_hash, created_at, last_login_at, plan_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$email, $name, $phone, password_hash($pass, PASSWORD_DEFAULT), time(), time(), $trial ? time() + $trial * 86400 : 0]);
+    session_regenerate_id(true);
+    $_SESSION['uid'] = (int)db()->lastInsertId();
+    out(['user' => public_user(current_user_fresh())]);
+}
+
+function current_user_fresh(): array {
+    $st = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $st->execute([(int)$_SESSION['uid']]);
+    return $st->fetch();
+}
+
+function route_login(): void {
+    if (too_many_fails()) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
+    $email = strtolower(str_in('email', 120));
+    $st = db()->prepare('SELECT * FROM users WHERE email = ?');
+    $st->execute([$email]);
+    $u = $st->fetch();
+    if (!$u || !password_verify((string)(input()['password'] ?? ''), $u['pass_hash'])) { note_fail(); fail('Wrong email or password.', 401); }
+    if ($u['status'] !== 'active') fail('Your account is blocked. Please contact the admin.', 403);
+    session_regenerate_id(true);
+    $_SESSION['uid'] = (int)$u['id'];
+    db()->prepare('UPDATE users SET last_login_at = ? WHERE id = ?')->execute([time(), $u['id']]);
+    out(['user' => public_user($u)]);
+}
+
+function route_logout(): void {
+    $_SESSION = ['csrf' => bin2hex(random_bytes(16))];
+    session_regenerate_id(true);
+    out();
+}
+
+function route_setup_admin(): void {
+    if (admin_exists()) fail('Admin already exists. Please log in.');
+    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. It is in the file SETUP_CODE.txt inside the studio_gallery_data folder.'); }
+    $name = str_in('name', 80);
+    $email = strtolower(str_in('email', 120));
+    $pass = (string)(input()['password'] ?? '');
+    if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) fail('Enter name, valid email and a password of at least 8 characters.');
+    $st = db()->prepare('SELECT id FROM users WHERE email = ?');
+    $st->execute([$email]);
+    $id = $st->fetchColumn();
+    if ($id) db()->prepare("UPDATE users SET role = 'admin', name = ?, pass_hash = ?, status = 'active' WHERE id = ?")->execute([$name, password_hash($pass, PASSWORD_DEFAULT), $id]);
+    else {
+        db()->prepare("INSERT INTO users (email, name, pass_hash, role, created_at, last_login_at) VALUES (?, ?, ?, 'admin', ?, ?)")
+            ->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT), time(), time()]);
+        $id = db()->lastInsertId();
+    }
+    @unlink(sg_data_dir() . '/SETUP_CODE.txt');
+    session_regenerate_id(true);
+    $_SESSION['uid'] = (int)$id;
+    out();
+}
+
+// ================================================================= user
+
+function route_change_password(): void {
+    $u = require_user();
+    if (!password_verify((string)(input()['current'] ?? ''), $u['pass_hash'])) fail('Current password is wrong.');
+    $new = (string)(input()['new'] ?? '');
+    if (strlen($new) < 6) fail('New password must be at least 6 characters.');
+    db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+    out(['message' => 'Password changed.']);
+}
+
+function route_update_profile(): void {
+    $u = require_user();
+    $name = str_in('name', 80);
+    $phone = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
+    if ($name === '') fail('Name is required.');
+    db()->prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?')->execute([$name, $phone, $u['id']]);
+    out(['message' => 'Profile saved.']);
+}
+
+const GALLERY_STATS = "SELECT g.*,
+    (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id) AS media_count,
+    (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id AND m.is_video = 0) AS photo_count,
+    (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id AND m.is_video = 1) AS video_count,
+    (SELECT COUNT(*) FROM selections s WHERE s.gallery_id = g.id) AS sel_count,
+    (SELECT id FROM media m WHERE m.gallery_id = g.id AND m.is_video = 0 ORDER BY id LIMIT 1) AS cover_id
+    FROM galleries g WHERE g.user_id = ? ORDER BY g.id DESC";
+
+function gallery_row(array $g): array {
+    return [
+        'id' => (int)$g['id'], 'title' => $g['title'], 'created_at' => (int)$g['created_at'],
+        'media_count' => (int)$g['media_count'], 'photo_count' => (int)$g['photo_count'], 'video_count' => (int)$g['video_count'],
+        'sel_count' => (int)$g['sel_count'], 'cover_id' => $g['cover_id'] ? (int)$g['cover_id'] : null,
+        'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'],
+    ];
+}
+
+function route_dashboard(): void {
+    $u = require_user();
+    $st = db()->prepare(GALLERY_STATS);
+    $st->execute([$u['id']]);
+    out(['user' => public_user($u), 'galleries' => array_map('gallery_row', $st->fetchAll()), 'site' => site_info()]);
+}
+
+function own_gallery(array $u, int $id): array {
+    $st = db()->prepare('SELECT * FROM galleries WHERE id = ? AND user_id = ?');
+    $st->execute([$id, $u['id']]);
+    $g = $st->fetch();
+    if (!$g) fail('Gallery not found.', 404);
+    return $g;
+}
+
+function route_gallery_create(): void {
+    $u = require_user();
+    require_plan($u);
+    $title = str_in('title', 60);
+    if ($title === '') fail('Please give the gallery a name.');
+    if (!smug_connected()) fail('Storage (SmugMug) is not connected yet. Please contact the admin.');
+    $alb = smug_create_album($u['name'] . ' - ' . $title);
+    db()->prepare('INSERT INTO galleries (user_id, title, album_key, album_uri, share_token, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        ->execute([$u['id'], $title, $alb['album_key'], $alb['album_uri'], random_token(), time()]);
+    out(['id' => (int)db()->lastInsertId()]);
+}
+
+function route_gallery(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    $st = db()->prepare('SELECT m.id, m.file_name, m.is_video, m.size, (s.media_id IS NOT NULL) AS selected FROM media m
+        LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? ORDER BY m.id');
+    $st->execute([$g['id']]);
+    $media = array_map(fn($m) => ['id' => (int)$m['id'], 'file_name' => $m['file_name'], 'is_video' => (bool)$m['is_video'], 'size' => (int)$m['size'], 'selected' => (bool)$m['selected']], $st->fetchAll());
+    out([
+        'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1],
+        'media' => $media,
+        'share_url' => base_url() . '/share.html?t=' . rawurlencode($g['share_token']),
+        'user' => public_user($u),
+        'chunk_size' => upload_chunk_size(),
+    ]);
+}
+
+function upload_chunk_size(): int {
+    $toBytes = function ($v) {
+        $v = trim((string)$v); $n = (float)$v; $u = strtolower(substr($v, -1));
+        return (int)($u === 'g' ? $n * 1073741824 : ($u === 'm' ? $n * 1048576 : ($u === 'k' ? $n * 1024 : $n)));
+    };
+    $limit = min($toBytes(ini_get('upload_max_filesize') ?: '2M'), $toBytes(ini_get('post_max_size') ?: '8M'));
+    return max(512 * 1024, min(8 * 1048576, (int)($limit * 0.8)));
+}
+
+/** Chunked upload: the browser sends the file in parts; after the last part the server sends it to SmugMug. */
+function route_upload_chunk(): void {
+    $u = require_user();
+    require_plan($u);
+    $g = own_gallery($u, int_in('gallery'));
+    $uploadId = preg_replace('/[^a-f0-9]/', '', str_in('upload_id', 40));
+    $index = int_in('index');
+    $total = int_in('total');
+    $name = str_in('name', 200);
+    $size = int_in('size');
+    $type = str_in('type', 100);
+    if (strlen($uploadId) < 16 || $total < 1 || $index < 0 || $index >= $total || $name === '') fail('Bad upload request.');
+    $raw = preg_match('/\.(heic|heif|cr2|cr3|nef|arw|dng|raf|orf|rw2)$/i', $name);
+    if (!preg_match('#^(image|video)/#', $type) && !$raw) fail('Only photos and videos can be uploaded.');
+    if (empty($_FILES['chunk']) || $_FILES['chunk']['error'] !== UPLOAD_ERR_OK) fail('Upload part failed (error ' . ($_FILES['chunk']['error'] ?? '?') . '). Please try again.');
+
+    $tmpDir = sg_data_dir() . '/tmp';
+    foreach (glob($tmpDir . '/*.part') ?: [] as $old) if (filemtime($old) < time() - 86400) @unlink($old);
+    $part = $tmpDir . '/' . $u['id'] . '_' . $uploadId . '.part';
+    if ($index === 0) @unlink($part);
+    elseif (!is_file($part)) fail('Upload was interrupted. Please upload this file again.');
+    $in = fopen($_FILES['chunk']['tmp_name'], 'rb');
+    $outF = fopen($part, 'ab');
+    stream_copy_to_stream($in, $outF);
+    fclose($in);
+    fclose($outF);
+    if ($index < $total - 1) out(['received' => $index + 1]);
+
+    // last part: send to SmugMug
+    clearstatcache(true, $part);
+    if ($size > 0 && filesize($part) !== $size) { @unlink($part); fail('File was not received completely. Please upload it again.'); }
+    session_write_close();
+    ignore_user_abort(true);
+    @set_time_limit(0);
+    try {
+        $img = smug_upload_file($g['album_uri'], $part, $name, $type ?: 'application/octet-stream');
+        $info = smug_image($img['ImageUri']);
+        $isVideo = !empty($info['IsVideo']) || str_starts_with($type, 'video/') ? 1 : 0;
+        db()->prepare('INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$g['id'], $img['ImageUri'], $img['AlbumImageUri'] ?? null, $name, filesize($part), $isVideo, $info['ThumbnailUrl'] ?? null, time()]);
+        $newId = (int)db()->lastInsertId();
+    } finally {
+        @unlink($part);   // runs on success and on error (out() exits, so it must not be inside the try)
+    }
+    out(['done' => true, 'id' => $newId]);
+}
+
+/** Media visible to its owner, or to whoever has the gallery share token (t). */
+function media_access(bool $forDownload = false): array {
+    $st = db()->prepare('SELECT m.*, g.user_id AS owner_id, g.share_token, g.allow_download FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ?');
+    $st->execute([int_in('id')]);
+    $m = $st->fetch();
+    $u = current_user();
+    if ($m && $u && ((int)$u['id'] === (int)$m['owner_id'])) return $m;
+    $t = (string)($_GET['t'] ?? '');
+    if ($m && $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)) return $m;
+    http_response_code(404);
+    exit('Not found');
+}
+
+const PLACEHOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#e9e3da"/><text x="150" y="155" font-family="sans-serif" font-size="16" fill="#8a8178" text-anchor="middle">Processing…</text></svg>';
+
+function route_thumb(): void {
+    $m = media_access();
+    session_write_close();
+    $url = (string)$m['thumb_url'];
+    if ($url === '') {
+        $info = smug_image($m['image_uri']);
+        $url = (string)($info['ThumbnailUrl'] ?? '');
+        if ($url !== '') db()->prepare('UPDATE media SET thumb_url = ? WHERE id = ?')->execute([$url, $m['id']]);
+    }
+    if ($url === '') { header('Content-Type: image/svg+xml'); header('Cache-Control: no-store'); exit(PLACEHOLDER_SVG); }
+    header('Cache-Control: private, max-age=3600');
+    header('Location: ' . $url, true, 302);
+    exit;
+}
+
+function route_view(): void {
+    $m = media_access();
+    session_write_close();
+    $url = smug_largest_url($m['image_uri'], (bool)$m['is_video']);
+    if ($url === '') { header('Content-Type: text/plain; charset=utf-8'); exit('SmugMug is still processing this file (videos can take a few minutes). Please try again shortly.'); }
+    header('Location: ' . $url, true, 302);
+    exit;
+}
+
+function route_download(): void {
+    $m = media_access(true);
+    session_write_close();
+    smug_stream_original($m);
+}
+
+function route_media_delete(): void {
+    $u = require_user();
+    $st = db()->prepare('SELECT m.* FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ? AND g.user_id = ?');
+    $st->execute([int_in('id'), $u['id']]);
+    $m = $st->fetch();
+    if (!$m) fail('File not found.', 404);
+    smug_delete_image($m['album_image_uri'] ?: $m['image_uri']);
+    db()->prepare('DELETE FROM media WHERE id = ?')->execute([$m['id']]);
+    out();
+}
+
+function route_gallery_delete(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    smug_delete_album($g['album_key']);
+    db()->prepare('DELETE FROM galleries WHERE id = ?')->execute([$g['id']]);
+    out();
+}
+
+function route_gallery_rename(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    $title = str_in('title', 60);
+    if ($title === '') fail('Name is required.');
+    db()->prepare('UPDATE galleries SET title = ? WHERE id = ?')->execute([$title, $g['id']]);
+    out();
+}
+
+/** Photographer marks / unmarks a photo as selected (for print) from the gallery page. */
+function route_owner_toggle(): void {
+    $u = require_user();
+    $st = db()->prepare('SELECT m.id, m.gallery_id FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ? AND g.user_id = ?');
+    $st->execute([int_in('id'), $u['id']]);
+    $m = $st->fetch();
+    if (!$m) fail('File not found.', 404);
+    $has = db()->prepare('SELECT 1 FROM selections WHERE gallery_id = ? AND media_id = ?');
+    $has->execute([$m['gallery_id'], $m['id']]);
+    $was = (bool)$has->fetchColumn();
+    if ($was) db()->prepare('DELETE FROM selections WHERE gallery_id = ? AND media_id = ?')->execute([$m['gallery_id'], $m['id']]);
+    else db()->prepare('INSERT INTO selections (gallery_id, media_id) VALUES (?, ?)')->execute([$m['gallery_id'], $m['id']]);
+    $c = db()->prepare('SELECT COUNT(*) FROM selections WHERE gallery_id = ?');
+    $c->execute([$m['gallery_id']]);
+    out(['selected' => !$was, 'count' => (int)$c->fetchColumn()]);
+}
+
+function route_gallery_download_toggle(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    db()->prepare('UPDATE galleries SET allow_download = ? WHERE id = ?')->execute([int_in('allow') ? 1 : 0, $g['id']]);
+    out();
+}
+
+function route_gallery_unlock(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    db()->prepare('UPDATE galleries SET submitted_at = 0 WHERE id = ?')->execute([$g['id']]);
+    out();
+}
+
+function route_gallery_newlink(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    db()->prepare('UPDATE galleries SET share_token = ? WHERE id = ?')->execute([random_token(), $g['id']]);
+    out();
+}
+
+function route_selected_txt(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    $st = db()->prepare('SELECT m.file_name FROM selections s JOIN media m ON m.id = s.media_id WHERE s.gallery_id = ? ORDER BY m.id');
+    $st->execute([$g['id']]);
+    $names = $st->fetchAll(PDO::FETCH_COLUMN);
+    $txt = $g['title'] . ' — client selection (' . count($names) . " files)\n";
+    if ($g['client_name']) $txt .= 'Client: ' . $g['client_name'] . "\n";
+    if ($g['client_note']) $txt .= 'Note: ' . $g['client_note'] . "\n";
+    $txt .= "\n" . implode("\n", $names) . "\n\n--- For Lightroom filter (copy this line) ---\n"
+        . implode(', ', array_map(fn($n) => preg_replace('/\.[^.]+$/', '', $n), $names)) . "\n";
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Content-Disposition: attachment; filename="selected-' . (int)$g['id'] . '.txt"');
+    exit($txt);
+}
+
+// ================================================================= client share page
+
+function gallery_by_token(): array {
+    $st = db()->prepare('SELECT * FROM galleries WHERE share_token = ?');
+    $st->execute([str_in('t', 40)]);
+    $g = $st->fetch();
+    if (!$g) fail('This selection link is not valid any more. Please ask your photographer for a new link.', 404);
+    return $g;
+}
+
+function route_share(): void {
+    $g = gallery_by_token();
+    $owner = db()->prepare('SELECT name FROM users WHERE id = ?');
+    $owner->execute([$g['user_id']]);
+    $st = db()->prepare('SELECT m.id, m.is_video, m.file_name, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? ORDER BY m.id');
+    $st->execute([$g['id']]);
+    out([
+        'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1],
+        'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name']], $st->fetchAll()),
+        'site' => ['name' => setting('site_name', 'Studio Gallery')],
+    ]);
+}
+
+function route_share_toggle(): void {
+    $g = gallery_by_token();
+    if ((int)$g['submitted_at'] > 0) fail('Selection already submitted.', 409);
+    $st = db()->prepare('SELECT id FROM media WHERE id = ? AND gallery_id = ?');
+    $st->execute([int_in('mid'), $g['id']]);
+    $mid = $st->fetchColumn();
+    if (!$mid) fail('Photo not found.', 404);
+    $has = db()->prepare('SELECT 1 FROM selections WHERE gallery_id = ? AND media_id = ?');
+    $has->execute([$g['id'], $mid]);
+    $was = (bool)$has->fetchColumn();
+    if ($was) db()->prepare('DELETE FROM selections WHERE gallery_id = ? AND media_id = ?')->execute([$g['id'], $mid]);
+    else db()->prepare('INSERT INTO selections (gallery_id, media_id) VALUES (?, ?)')->execute([$g['id'], $mid]);
+    $c = db()->prepare('SELECT COUNT(*) FROM selections WHERE gallery_id = ?');
+    $c->execute([$g['id']]);
+    out(['selected' => !$was, 'count' => (int)$c->fetchColumn()]);
+}
+
+function route_share_submit(): void {
+    $g = gallery_by_token();
+    if ((int)$g['submitted_at'] === 0) {
+        db()->prepare('UPDATE galleries SET client_name = ?, client_note = ?, submitted_at = ? WHERE id = ?')
+            ->execute([str_in('name', 80) ?: null, str_in('note', 500) ?: null, time(), $g['id']]);
+    }
+    out();
+}
+
+// ================================================================= payments (user)
+
+function route_pay_create(): void {
+    $u = require_user();
+    if (!rz_ready()) fail('Online payment is not set up yet. Please contact the admin.');
+    $st = db()->prepare('SELECT * FROM plans WHERE id = ? AND active = 1');
+    $st->execute([int_in('plan_id')]);
+    $p = $st->fetch();
+    if (!$p) fail('Plan not found.');
+    $orderId = rz_create_order((int)$p['price_paise'], 'u' . $u['id'] . '-' . time(), ['user_id' => (string)$u['id'], 'plan_id' => (string)$p['id'], 'email' => $u['email']]);
+    db()->prepare('INSERT INTO payments (user_id, plan_id, plan_name, days, amount_paise, order_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$u['id'], $p['id'], $p['name'], $p['days'], $p['price_paise'], $orderId, time()]);
+    out([
+        'key_id' => rz_cfg()['key_id'], 'order_id' => $orderId, 'amount' => (int)$p['price_paise'], 'currency' => 'INR',
+        'name' => setting('site_name', 'Studio Gallery'), 'description' => $p['name'],
+        'prefill' => ['name' => $u['name'], 'email' => $u['email'], 'contact' => $u['phone']],
+    ]);
+}
+
+function route_pay_verify(): void {
+    $u = require_user();
+    $orderId = str_in('razorpay_order_id', 60);
+    $paymentId = str_in('razorpay_payment_id', 60);
+    $sig = str_in('razorpay_signature', 200);
+    $st = db()->prepare('SELECT * FROM payments WHERE order_id = ? AND user_id = ?');
+    $st->execute([$orderId, $u['id']]);
+    if (!$st->fetch()) fail('Payment not found.', 404);
+    if (!rz_check_signature($orderId, $paymentId, $sig)) fail('Payment could not be verified. If money was deducted, please contact the admin with your payment ID: ' . $paymentId);
+    mark_paid($orderId, $paymentId);
+    out(['user' => public_user(current_user_fresh())]);
+}
+
+function route_my_payments(): void {
+    $u = require_user();
+    $st = db()->prepare("SELECT plan_name, amount_paise, status, payment_id, paid_at, created_at, source FROM payments WHERE user_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 50");
+    $st->execute([$u['id']]);
+    out(['payments' => $st->fetchAll()]);
+}
+
+function route_rz_webhook(): void {
+    $raw = (string)file_get_contents('php://input');
+    $secret = rz_cfg()['webhook_secret'];
+    $sig = (string)($_SERVER['HTTP_X_RAZORPAY_SIGNATURE'] ?? '');
+    if ($secret === '' || !hash_equals(hash_hmac('sha256', $raw, $secret), $sig)) fail('Bad signature', 400);
+    $e = json_decode($raw, true);
+    if (($e['event'] ?? '') === 'order.paid' || ($e['event'] ?? '') === 'payment.captured') {
+        $orderId = $e['payload']['order']['entity']['id'] ?? ($e['payload']['payment']['entity']['order_id'] ?? '');
+        $paymentId = $e['payload']['payment']['entity']['id'] ?? '';
+        if ($orderId !== '') mark_paid($orderId, $paymentId);
+    }
+    out();
+}
+
+// ================================================================= admin
+
+function route_admin_stats(): void {
+    require_admin();
+    $q = fn($sql, $p = []) => (function () use ($sql, $p) { $s = db()->prepare($sql); $s->execute($p); return (int)$s->fetchColumn(); })();
+    $monthStart = strtotime(date('Y-m-01 00:00:00'));
+    out(['stats' => [
+        'users' => $q("SELECT COUNT(*) FROM users WHERE role = 'user'"),
+        'active' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status = 'active' AND plan_expires_at > ?", [time()]),
+        'expired' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND plan_expires_at > 0 AND plan_expires_at <= ?", [time()]),
+        'new_month' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ?", [$monthStart]),
+        'revenue_month' => $q("SELECT COALESCE(SUM(amount_paise), 0) FROM payments WHERE status = 'paid' AND paid_at >= ?", [$monthStart]),
+        'revenue_total' => $q("SELECT COALESCE(SUM(amount_paise), 0) FROM payments WHERE status = 'paid'"),
+        'galleries' => $q('SELECT COUNT(*) FROM galleries'),
+        'files' => $q('SELECT COUNT(*) FROM media'),
+        'bytes' => $q('SELECT COALESCE(SUM(size), 0) FROM media'),
+    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick')]);
+}
+
+function route_admin_users(): void {
+    require_admin();
+    $search = '%' . str_in('q', 80) . '%';
+    $st = db()->prepare("SELECT u.id, u.name, u.email, u.phone, u.role, u.status, u.plan_expires_at, u.created_at, u.last_login_at, p.name AS plan_name,
+        (SELECT COUNT(*) FROM galleries g WHERE g.user_id = u.id) AS galleries,
+        (SELECT COUNT(*) FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE g.user_id = u.id) AS files,
+        (SELECT COALESCE(SUM(m.size), 0) FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE g.user_id = u.id) AS bytes,
+        (SELECT COALESCE(SUM(amount_paise), 0) FROM payments x WHERE x.user_id = u.id AND x.status = 'paid') AS paid_total
+        FROM users u LEFT JOIN plans p ON p.id = u.plan_id
+        WHERE (u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.id DESC LIMIT 500");
+    $st->execute([$search, $search, $search]);
+    out(['users' => $st->fetchAll(), 'now' => time()]);
+}
+
+function route_admin_user_action(): void {
+    $admin = require_admin();
+    $id = int_in('id');
+    $st = db()->prepare('SELECT * FROM users WHERE id = ?');
+    $st->execute([$id]);
+    $u = $st->fetch();
+    if (!$u) fail('User not found.', 404);
+    $action = str_in('action', 30);
+    switch ($action) {
+        case 'reset_password':
+            $new = (string)(input()['password'] ?? '');
+            if ($new === '') $new = substr(str_replace(['-', '_'], '', random_token(9)), 0, 8);
+            if (strlen($new) < 6) fail('Password must be at least 6 characters.');
+            db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
+            out(['message' => 'New password set.', 'password' => $new]);
+        case 'extend':
+            $days = int_in('days');
+            if ($days < 1 || $days > 3650) fail('Days must be between 1 and 3650.');
+            $exp = extend_plan($id, $days);
+            if (int_in('record_payment')) {
+                db()->prepare("INSERT INTO payments (user_id, plan_name, days, amount_paise, status, source, note, created_at, paid_at) VALUES (?, ?, ?, ?, 'paid', 'manual', ?, ?, ?)")
+                    ->execute([$id, 'Manual (admin)', $days, max(0, (int)round((float)str_in('amount', 12) * 100)), 'Added by ' . $admin['email'], time(), time()]);
+            }
+            out(['message' => "Plan extended till " . date('d M Y', $exp) . '.']);
+        case 'end_plan':
+            db()->prepare('UPDATE users SET plan_expires_at = ? WHERE id = ?')->execute([time() - 1, $id]);
+            out(['message' => 'Plan ended.']);
+        case 'block':
+            if ($u['role'] === 'admin') fail('Admin account cannot be blocked.');
+            db()->prepare("UPDATE users SET status = 'blocked' WHERE id = ?")->execute([$id]);
+            out(['message' => 'User blocked.']);
+        case 'unblock':
+            db()->prepare("UPDATE users SET status = 'active' WHERE id = ?")->execute([$id]);
+            out(['message' => 'User unblocked.']);
+        case 'edit':
+            $email = strtolower(str_in('email', 120));
+            if (str_in('name', 80) === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Name and valid email are required.');
+            $dup = db()->prepare('SELECT 1 FROM users WHERE email = ? AND id != ?');
+            $dup->execute([$email, $id]);
+            if ($dup->fetchColumn()) fail('Another account already uses this email.');
+            db()->prepare('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?')->execute([str_in('name', 80), $email, preg_replace('/[^0-9+]/', '', str_in('phone', 20)), $id]);
+            out(['message' => 'User saved.']);
+    }
+    fail('Unknown action.');
+}
+
+function route_admin_plans(): void {
+    require_admin();
+    out(['plans' => db()->query('SELECT * FROM plans ORDER BY sort, id')->fetchAll()]);
+}
+
+function route_admin_plan_save(): void {
+    require_admin();
+    $id = int_in('id');
+    $name = str_in('name', 60);
+    $price = (int)round((float)str_in('price', 12) * 100);
+    $days = int_in('days');
+    if ($name === '' || $price < 100 || $days < 1) fail('Enter plan name, price (at least ₹1) and days.');
+    $vals = [$name, $price, $days, str_in('storage', 40) ?: 'Unlimited', str_in('description', 300), int_in('active') ? 1 : 0, int_in('sort')];
+    if ($id) db()->prepare('UPDATE plans SET name = ?, price_paise = ?, days = ?, storage = ?, description = ?, active = ?, sort = ? WHERE id = ?')->execute([...$vals, $id]);
+    else db()->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, ?, ?)')->execute($vals);
+    out(['message' => 'Plan saved.']);
+}
+
+function route_admin_payments(): void {
+    require_admin();
+    $rows = db()->query("SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.id DESC LIMIT 500")->fetchAll();
+    out(['payments' => $rows]);
+}
+
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret'];
+const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret'];
+
+function route_admin_settings(): void {
+    require_admin();
+    $s = [];
+    foreach (ADMIN_SETTING_KEYS as $k) $s[$k] = setting($k);
+    foreach (ADMIN_SECRET_KEYS as $k) $s[$k . '_set'] = setting($k) !== '';
+    $s['trial_days'] = $s['trial_days'] === '' ? '0' : $s['trial_days'];
+    out(['settings' => $s, 'smug_connected' => smug_connected(), 'smug_nick' => setting('smug_nick'),
+        'callback_url' => base_url() . '/api.php?r=smug_callback', 'webhook_url' => base_url() . '/api.php?r=rz_webhook']);
+}
+
+function route_admin_settings_save(): void {
+    require_admin();
+    $in = input();
+    foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
+    foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
+    if (array_key_exists('smug_api_key', $in) && trim((string)$in['smug_api_key']) !== '' && !empty($in['smug_api_secret'])) smug_disconnect();
+    out(['message' => 'Settings saved.']);
+}
+
+function route_rz_test(): void {
+    require_admin();
+    if (!rz_ready()) fail('Enter Razorpay Key ID and Key Secret first, then Save.');
+    [$code, $res] = rz_api('GET', '/v1/orders?count=1');
+    if ($code === 200) out(['message' => 'Razorpay connected ✓ (' . (str_starts_with(rz_cfg()['key_id'], 'rzp_test') ? 'TEST mode' : 'LIVE mode') . ')']);
+    fail('Razorpay refused the keys: ' . ($res['error']['description'] ?? "HTTP $code"));
+}
+
+function route_smug_connect(): void {
+    require_admin();
+    if (!smug_has_keys()) { header('Location: admin.html#settings?e=' . rawurlencode('Save SmugMug API Key and Secret first.')); exit; }
+    try {
+        [$rt, $rts] = smug_request_token(base_url() . '/api.php?r=smug_callback');
+    } catch (Throwable $e) {
+        header('Location: admin.html#settings?e=' . rawurlencode($e->getMessage())); exit;
+    }
+    $_SESSION['smug_rt'] = $rt;
+    $_SESSION['smug_rts'] = $rts;
+    header('Location: ' . smug_authorize_url($rt), true, 302);
+    exit;
+}
+
+function route_smug_callback(): void {
+    require_admin();
+    $rt = (string)($_SESSION['smug_rt'] ?? '');
+    $rts = (string)($_SESSION['smug_rts'] ?? '');
+    unset($_SESSION['smug_rt'], $_SESSION['smug_rts']);
+    if ($rt === '' || !hash_equals($rt, (string)($_GET['oauth_token'] ?? '')) || empty($_GET['oauth_verifier'])) {
+        header('Location: admin.html#settings?e=' . rawurlencode('SmugMug connection was cancelled or expired. Please try again.')); exit;
+    }
+    try {
+        $nick = smug_access_token($rt, $rts, (string)$_GET['oauth_verifier']);
+        header('Location: admin.html#settings?ok=' . rawurlencode("SmugMug connected as $nick ✓"));
+    } catch (Throwable $e) {
+        header('Location: admin.html#settings?e=' . rawurlencode($e->getMessage()));
+    }
+    exit;
+}
+
+function route_smug_disconnect(): void {
+    require_admin();
+    smug_disconnect();
+    out(['message' => 'SmugMug disconnected.']);
+}
+
+// ================================================================= dispatch (at the end, so all constants above are defined)
+$r = preg_replace('/[^a-z_]/', '', (string)($_GET['r'] ?? ''));
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+try {
+    // Razorpay webhook: no session, verified by its own signature
+    if ($r === 'rz_webhook') route_rz_webhook();
+
+    start_session();
+    $publicPost = ['share_toggle', 'share_submit'];                 // client page (share token is the key)
+    if ($method === 'POST' && !in_array($r, $publicPost, true)) check_csrf();
+
+    $fn = 'route_' . $r;
+    if ($r === '' || !function_exists($fn)) fail('Unknown request', 404);
+    $fn();
+} catch (Throwable $e) {
+    error_log('Studio Gallery: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    fail($e instanceof PDOException ? 'Database error, please try again.' : ($e->getMessage() ?: 'Something went wrong'), 500);
+}

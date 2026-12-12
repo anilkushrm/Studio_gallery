@@ -1,3 +1,7 @@
 node_modules/
 data/
 .env
+studio_gallery_data/
+studio_gallery/data/
+dist/
+.DS_Store

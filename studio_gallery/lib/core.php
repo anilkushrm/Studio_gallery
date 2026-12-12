@@ -1,0 +1,278 @@
+<?php
+/**
+ * Studio Gallery – core: data folder, database, settings, session, auth, JSON helpers.
+ */
+if (!defined('SG')) { http_response_code(403); exit; }
+
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+date_default_timezone_set('Asia/Kolkata');
+
+/** Private data folder (database, sessions, temporary upload parts). Kept outside public_html when possible. */
+function sg_data_dir(): string {
+    static $dir = null;
+    if ($dir !== null) return $dir;
+    $site = dirname(__DIR__);
+    $candidates = [];
+    if (preg_match('#^(.*)/public_html(/|$)#', $site, $m)) $candidates[] = $m[1] . '/studio_gallery_data';
+    $candidates[] = dirname($site) . '/studio_gallery_data';
+    $candidates[] = $site . '/data';
+    foreach ($candidates as $c) {
+        if ((is_dir($c) || @mkdir($c, 0700, true)) && is_writable($c)) { $dir = $c; break; }
+    }
+    if ($dir === null) throw new RuntimeException('No writable data folder. Give write permission to the folder above this website.');
+    if (!is_file("$dir/.htaccess")) @file_put_contents("$dir/.htaccess", "Require all denied\nDeny from all\n");
+    if (!is_file("$dir/index.html")) @file_put_contents("$dir/index.html", '');
+    foreach (['tmp', 'sessions'] as $sub) if (!is_dir("$dir/$sub")) @mkdir("$dir/$sub", 0700, true);
+    return $dir;
+}
+
+function db(): PDO {
+    static $pdo = null;
+    if ($pdo) return $pdo;
+    $pdo = new PDO('sqlite:' . sg_data_dir() . '/app.sqlite');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    $pdo->exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 8000;');
+    $pdo->exec("
+    CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        phone TEXT DEFAULT '',
+        pass_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user',
+        status TEXT NOT NULL DEFAULT 'active',
+        plan_id INTEGER,
+        plan_expires_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        last_login_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS plans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        price_paise INTEGER NOT NULL,
+        days INTEGER NOT NULL,
+        storage TEXT NOT NULL DEFAULT 'Unlimited',
+        description TEXT DEFAULT '',
+        active INTEGER NOT NULL DEFAULT 1,
+        sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        plan_id INTEGER,
+        plan_name TEXT DEFAULT '',
+        days INTEGER NOT NULL DEFAULT 0,
+        amount_paise INTEGER NOT NULL,
+        order_id TEXT UNIQUE,
+        payment_id TEXT,
+        status TEXT NOT NULL DEFAULT 'created',
+        source TEXT NOT NULL DEFAULT 'razorpay',
+        note TEXT DEFAULT '',
+        created_at INTEGER NOT NULL,
+        paid_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS galleries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        album_key TEXT NOT NULL,
+        album_uri TEXT NOT NULL,
+        share_token TEXT NOT NULL UNIQUE,
+        client_name TEXT,
+        client_note TEXT,
+        submitted_at INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS media (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+        image_uri TEXT NOT NULL,
+        album_image_uri TEXT,
+        file_name TEXT NOT NULL,
+        size INTEGER NOT NULL DEFAULT 0,
+        is_video INTEGER NOT NULL DEFAULT 0,
+        thumb_url TEXT,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS selections (
+        gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+        media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+        PRIMARY KEY (gallery_id, media_id)
+    );
+    CREATE TABLE IF NOT EXISTS login_fails (ip TEXT NOT NULL, at INTEGER NOT NULL);
+    ");
+    try { $pdo->exec('ALTER TABLE galleries ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 1'); } catch (Throwable $e) {}
+    if (!(int)$pdo->query('SELECT COUNT(*) FROM plans')->fetchColumn()) {
+        $pdo->prepare('INSERT INTO plans (name, price_paise, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, 1, 1)')
+            ->execute(['Unlimited Monthly', 79900, 30, 'Unlimited', '']);
+    }
+    return $pdo;
+}
+
+function setting(string $k, string $default = ''): string {
+    $st = db()->prepare('SELECT v FROM settings WHERE k = ?');
+    $st->execute([$k]);
+    $v = $st->fetchColumn();
+    return ($v === false || $v === null) ? $default : (string)$v;
+}
+
+function set_setting(string $k, ?string $v): void {
+    db()->prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')->execute([$k, $v]);
+}
+
+/** One-time code needed to create the first admin account. Saved as a file in the private data folder. */
+function setup_code(): string {
+    $code = setting('setup_code');
+    if ($code === '') {
+        $code = strtoupper(bin2hex(random_bytes(4)));
+        set_setting('setup_code', $code);
+    }
+    $f = sg_data_dir() . '/SETUP_CODE.txt';
+    if (!is_file($f)) @file_put_contents($f, "Studio Gallery admin setup code: $code\nOpen admin.html on your website and enter this code once.\n");
+    return $code;
+}
+
+function admin_exists(): bool {
+    return (bool)db()->query("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn();
+}
+
+// ---------------------------------------------------------------- request / response
+
+function is_https(): bool {
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (($_SERVER['SERVER_PORT'] ?? '') == 443);
+}
+
+/** Website address including the folder, e.g. https://gallery.example.com or https://example.com/gallery */
+function base_url(): string {
+    $override = setting('base_url');
+    if ($override !== '') return rtrim($override, '/');
+    $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+    return (is_https() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
+}
+
+function out($data = []): void {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode(['ok' => true] + (is_array($data) ? $data : ['data' => $data]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function fail(string $msg, int $code = 400, string $err = ''): void {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode(['ok' => false, 'error' => $msg, 'code' => $err], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+function input(): array {
+    static $in = null;
+    if ($in !== null) return $in;
+    $in = $_POST;
+    if (!$in && str_contains($_SERVER['CONTENT_TYPE'] ?? '', 'application/json')) {
+        $j = json_decode((string)file_get_contents('php://input'), true);
+        $in = is_array($j) ? $j : [];
+    }
+    return $in;
+}
+
+function str_in(string $k, int $max = 500): string {
+    $v = input()[$k] ?? ($_GET[$k] ?? '');
+    return mb_substr(trim(is_scalar($v) ? (string)$v : ''), 0, $max);
+}
+
+function int_in(string $k): int {
+    $v = input()[$k] ?? ($_GET[$k] ?? 0);
+    return is_numeric($v) ? (int)$v : 0;
+}
+
+function client_ip(): string { return (string)($_SERVER['REMOTE_ADDR'] ?? ''); }
+
+// ---------------------------------------------------------------- session & auth
+
+function start_session(): void {
+    if (session_status() === PHP_SESSION_ACTIVE) return;
+    session_save_path(sg_data_dir() . '/sessions');
+    ini_set('session.gc_maxlifetime', (string)(30 * 86400));
+    session_name('sg_sess');
+    session_set_cookie_params(['lifetime' => 30 * 86400, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+    session_start();
+    if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
+}
+
+function check_csrf(): void {
+    $sent = (string)($_SERVER['HTTP_X_CSRF'] ?? '');
+    if ($sent === '' || !hash_equals((string)($_SESSION['csrf'] ?? ''), $sent)) fail('Session expired. Please refresh the page.', 403, 'CSRF');
+}
+
+function current_user(): ?array {
+    static $u = false;
+    if ($u !== false) return $u;
+    $u = null;
+    if (!empty($_SESSION['uid'])) {
+        $st = db()->prepare('SELECT * FROM users WHERE id = ?');
+        $st->execute([(int)$_SESSION['uid']]);
+        $row = $st->fetch();
+        if ($row && $row['status'] === 'active') $u = $row;
+    }
+    return $u;
+}
+
+function require_user(): array {
+    $u = current_user();
+    if (!$u) fail('Please log in.', 401, 'LOGIN');
+    return $u;
+}
+
+function require_admin(): array {
+    $u = require_user();
+    if ($u['role'] !== 'admin') fail('Admin only.', 403, 'ADMIN');
+    return $u;
+}
+
+function plan_active(array $u): bool {
+    return $u['role'] === 'admin' || (int)$u['plan_expires_at'] > time();
+}
+
+function require_plan(array $u): void {
+    if (!plan_active($u)) fail('Your plan is not active. Please buy or renew a plan to upload.', 402, 'PLAN');
+}
+
+function public_user(array $u): array {
+    return [
+        'id' => (int)$u['id'], 'name' => $u['name'], 'email' => $u['email'], 'phone' => $u['phone'], 'role' => $u['role'],
+        'plan_active' => plan_active($u), 'plan_expires_at' => (int)$u['plan_expires_at'],
+        'plan_name' => $u['plan_id'] ? (string)db()->query('SELECT name FROM plans WHERE id = ' . (int)$u['plan_id'])->fetchColumn() : '',
+    ];
+}
+
+function too_many_fails(): bool {
+    db()->prepare('DELETE FROM login_fails WHERE at < ?')->execute([time() - 900]);
+    $st = db()->prepare('SELECT COUNT(*) FROM login_fails WHERE ip = ?');
+    $st->execute([client_ip()]);
+    return (int)$st->fetchColumn() >= 10;
+}
+
+function note_fail(): void {
+    db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)')->execute([client_ip(), time()]);
+}
+
+function random_token(int $bytes = 12): string {
+    return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '=');
+}
+
+/** Adds $days to the user's plan (from today, or from the current expiry if still active). */
+function extend_plan(int $userId, int $days, ?int $planId = null): int {
+    $st = db()->prepare('SELECT plan_expires_at FROM users WHERE id = ?');
+    $st->execute([$userId]);
+    $cur = (int)$st->fetchColumn();
+    $new = max(time(), $cur) + $days * 86400;
+    if ($planId) db()->prepare('UPDATE users SET plan_expires_at = ?, plan_id = ? WHERE id = ?')->execute([$new, $planId, $userId]);
+    else db()->prepare('UPDATE users SET plan_expires_at = ? WHERE id = ?')->execute([$new, $userId]);
+    return $new;
+}
