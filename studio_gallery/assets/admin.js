@@ -239,7 +239,7 @@
         </div>
         <div class="btnrow" style="margin-top:12px">${j.smug_connected ? '<button type="button" class="btn sm" id="sdis">Disconnect</button>' : ''}
           <a class="btn sm ${j.smug_connected ? '' : 'gold'}" href="api.php?r=smug_connect" id="scon">${j.smug_connected ? 'Re-connect' : 'Connect SmugMug account'}</a>
-          <span class="hint">Save the key first, then click Connect and press “Authorize” on SmugMug.</span></div>
+          <span class="hint">Paste Key + Secret, click Connect, then press “Authorize” on SmugMug.</span></div>
       </section>
       <section class="panel"><h4>Payment gateway — Razorpay</h4><div class="form-grid">
         <div><label>Key ID</label><input name="rz_key_id" value="${esc(s.rz_key_id)}" placeholder="rzp_live_... or rzp_test_..." autocomplete="off"></div>
@@ -259,6 +259,15 @@
     });
     document.getElementById('cwh').onclick = () => SG.copy(j.webhook_url);
     document.getElementById('rzt').onclick = async (e) => { try { const r = await SG.busy(e.target, () => api('rz_test', {})); toast(r.message); } catch (err) { toast(err.message, true); } };
+    // Connect = save the form first (so a freshly pasted Key/Secret is stored), then go to SmugMug.
+    document.getElementById('scon').onclick = async (e) => {
+      e.preventDefault();
+      const key = f.elements.smug_api_key.value.trim(), secret = f.elements.smug_api_secret.value.trim();
+      if (!key) return toast('Paste the SmugMug API Key first.', true);
+      if (!secret && !s.smug_api_secret_set) return toast('Paste the SmugMug API Secret first.', true);
+      try { await SG.busy(e.target, () => api('admin_settings_save', SG.formData(f))); location.href = 'api.php?r=smug_connect'; }
+      catch (err) { toast(err.message, true); }
+    };
     const sdis = document.getElementById('sdis');
     if (sdis) sdis.onclick = async () => { if (!confirm('Disconnect SmugMug? Uploads will stop until you connect again.')) return; await api('smug_disconnect', {}); renderSettings(); };
   }
