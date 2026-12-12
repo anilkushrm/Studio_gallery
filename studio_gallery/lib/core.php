@@ -123,19 +123,25 @@ function set_setting(string $k, ?string $v): void {
     db()->prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')->execute([$k, $v]);
 }
 
-/** One-time code needed to create the first admin account. Saved as a file in the private data folder. */
+/**
+ * One-time code needed to create the first admin account.
+ * Written to SETUP_CODE.php next to admin.html: visible in File Manager, but a browser only gets an empty page
+ * because PHP runs it (does not depend on .htaccess). Deleted once the admin is created.
+ */
 function setup_code(): string {
+    $site = dirname(__DIR__);
     $code = setting('setup_code');
+    // An older version wrote SETUP_CODE.txt here, which some servers serve publicly: remove it and issue a new code.
+    foreach ([$site . '/SETUP_CODE.txt', sg_data_dir() . '/SETUP_CODE.txt'] as $old) {
+        if (is_file($old)) { @unlink($old); $code = ''; }
+    }
     if ($code === '') {
         $code = strtoupper(bin2hex(random_bytes(4)));
         set_setting('setup_code', $code);
+        @unlink($site . '/SETUP_CODE.php');
     }
-    $f = sg_data_dir() . '/SETUP_CODE.txt';
-    $txt = "Studio Gallery admin setup code: $code\nOpen admin.html on your website and enter this code once.\n";
-    if (!is_file($f)) @file_put_contents($f, $txt);
-    // Copy next to admin.html so it is easy to find in File Manager. .htaccess blocks *.txt from the web; deleted once the admin is created.
-    $f2 = dirname(__DIR__) . '/SETUP_CODE.txt';
-    if (!is_file($f2)) @file_put_contents($f2, $txt);
+    $f = $site . '/SETUP_CODE.php';
+    if (!is_file($f)) @file_put_contents($f, "<?php exit; ?>\n\nStudio Gallery admin setup code: $code\n\nOpen admin.html on your website and enter this code once.\nThis file is deleted automatically after the admin account is created.\n");
     return $code;
 }
 

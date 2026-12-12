@@ -15,14 +15,14 @@ header('Referrer-Policy: same-origin');
 
 function route_me(): void {
     $u = current_user();
-    if (!admin_exists()) setup_code();   // writes SETUP_CODE.txt into the private data folder on first visit
+    if (!admin_exists()) setup_code();   // writes SETUP_CODE.php next to admin.html on first visit
     out([
         'user' => $u ? public_user($u) : null,
         'csrf' => $_SESSION['csrf'],
         'site' => site_info(),
         'setup_needed' => !admin_exists(),
-        // only before the first admin exists: tell the owner exactly where SETUP_CODE.txt was written
-        'setup_file' => admin_exists() ? null : __DIR__ . '/SETUP_CODE.txt',
+        // only before the first admin exists: tell the owner exactly where SETUP_CODE.php was written
+        'setup_file' => admin_exists() ? null : __DIR__ . '/SETUP_CODE.php',
     ]);
 }
 
@@ -90,7 +90,7 @@ function route_logout(): void {
 
 function route_setup_admin(): void {
     if (admin_exists()) fail('Admin already exists. Please log in.');
-    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. Open the file SETUP_CODE.txt (in the same folder as admin.html) and copy the 8-character code.'); }
+    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. Open the file SETUP_CODE.php (in the same folder as admin.html) and copy the 8-character code.'); }
     $name = str_in('name', 80);
     $email = strtolower(str_in('email', 120));
     $pass = (string)(input()['password'] ?? '');
@@ -104,8 +104,7 @@ function route_setup_admin(): void {
             ->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT), time(), time()]);
         $id = db()->lastInsertId();
     }
-    @unlink(sg_data_dir() . '/SETUP_CODE.txt');
-    @unlink(__DIR__ . '/SETUP_CODE.txt');
+    @unlink(__DIR__ . '/SETUP_CODE.php');
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$id;
     out();

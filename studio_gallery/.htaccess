@@ -2,4 +2,5 @@ Options -Indexes
 DirectoryIndex index.html
 <FilesMatch "\.(sqlite|txt|part|log)$">
   Require all denied
+  Deny from all
 </FilesMatch>
