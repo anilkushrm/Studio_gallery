@@ -192,13 +192,23 @@ function route_gallery(): void {
             'folder' => (string)$m['folder'], 'state' => $state, 'error' => $error];
     }, $st->fetchAll());
     out([
-        'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1],
+        'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1, 'face_search' => (int)$g['face_search'] === 1, 'show_videos' => (int)$g['show_videos'] === 1],
         'media' => $media,
         'folders' => gallery_folders((int)$g['id']),
+        'faces' => face_stats((int)$g['id']),
         'share_url' => base_url() . '/share.html?t=' . rawurlencode($g['share_token']),
         'user' => public_user($u),
         'chunk_size' => upload_chunk_size(),
     ]);
+}
+
+function face_stats(int $galleryId): array {
+    $st = db()->prepare("SELECT SUM(CASE WHEN faces_done = 0 THEN 1 ELSE 0 END) AS todo, SUM(faces_done) AS done FROM media WHERE gallery_id = ? AND state = 'ready' AND is_video = 0");
+    $st->execute([$galleryId]);
+    $r = $st->fetch();
+    $c = db()->prepare('SELECT COUNT(*) FROM faces WHERE gallery_id = ?');
+    $c->execute([$galleryId]);
+    return ['todo' => (int)$r['todo'], 'scanned' => (int)$r['done'], 'faces' => (int)$c->fetchColumn()];
 }
 
 function upload_chunk_size(): int {
@@ -267,10 +277,21 @@ function route_upload_chunk(): void {
     if ($size > 0 && $got !== $size) { @unlink($part); fail('File was not received completely. Please upload it again.'); }
 
     $isVideo = str_starts_with($type, 'video/') || preg_match('/\.(mp4|m4v|mov|avi|mts|m2ts|3gp|mkv|wmv)$/i', $name) ? 1 : 0;
+    // The browser may send the last part again (e.g. it lost our answer). Never save the same upload twice.
+    $key = $u['id'] . '_' . $uploadId;
+    $prev = db()->prepare('SELECT id, state FROM media WHERE upload_key = ?');
+    $prev->execute([$key]);
+    $old = $prev->fetch();
+    if ($old && $old['state'] === 'ready') { @unlink($part); out(['done' => true, 'id' => (int)$old['id']]); }
     ensure_folder((int)$g['id'], $folder);
-    db()->prepare("INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at, folder, state) VALUES (?, '', NULL, ?, ?, ?, NULL, ?, ?, 'uploading')")
-        ->execute([$g['id'], $name, $got, $isVideo, time(), $folder]);
-    $newId = (int)db()->lastInsertId();
+    if ($old) {
+        $newId = (int)$old['id'];
+        db()->prepare("UPDATE media SET state = 'uploading', error = NULL WHERE id = ?")->execute([$newId]);
+    } else {
+        db()->prepare("INSERT INTO media (gallery_id, image_uri, album_image_uri, file_name, size, is_video, thumb_url, created_at, folder, state, upload_key) VALUES (?, '', NULL, ?, ?, ?, NULL, ?, ?, 'uploading', ?)")
+            ->execute([$g['id'], $name, $got, $isVideo, time(), $folder, $key]);
+        $newId = (int)db()->lastInsertId();
+    }
 
     session_write_close();
     ignore_user_abort(true);
@@ -283,6 +304,26 @@ function route_upload_chunk(): void {
     $row = $st->fetch();
     if ($row && $row['state'] === 'failed') fail($row['error'] ?: 'Upload to cloud failed.', 502);
     out(['done' => true, 'id' => $newId]);
+}
+
+/**
+ * Which of these files are already in the gallery? Same file name (any upper/lower case) and same size = same photo.
+ * The browser asks this before uploading, so repeated files are skipped and no data is sent for them.
+ */
+function route_upload_check(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $files = array_slice((array)(input()['files'] ?? []), 0, 10000);
+    $st = db()->prepare("SELECT LOWER(file_name) AS n, size FROM media WHERE gallery_id = ? AND state != 'failed'");
+    $st->execute([$g['id']]);
+    $have = [];
+    foreach ($st->fetchAll() as $r) $have[$r['n'] . '|' . (int)$r['size']] = true;
+    $dup = [];
+    foreach ($files as $i => $f) {
+        $key = mb_strtolower(trim((string)($f['name'] ?? ''))) . '|' . (int)($f['size'] ?? -1);
+        if (isset($have[$key])) $dup[] = (int)$i;
+    }
+    out(['duplicates' => $dup]);
 }
 
 /** Send the answer to the browser now and keep running (LiteSpeed on Hostinger, or PHP-FPM). */
@@ -303,7 +344,12 @@ function relay_to_smugmug(array $g, int $mediaId, string $part, string $name, st
         $img = null; $err = '';
         for ($try = 1; $try <= 2 && !$img; $try++) {
             try { $img = smug_upload_file($g['album_uri'], $part, $name, $type ?: 'application/octet-stream'); }
-            catch (Throwable $e) { $err = $e->getMessage(); if ($try < 2) sleep(3); }
+            catch (Throwable $e) {
+                $err = $e->getMessage();
+                // Retry only when the connection itself failed; if SmugMug answered, a retry could make a second copy there.
+                if (!str_starts_with($err, 'Upload to SmugMug failed')) break;
+                if ($try < 2) sleep(3);
+            }
         }
         $exists = db()->prepare('SELECT 1 FROM media WHERE id = ?');
         $exists->execute([$mediaId]);
@@ -320,6 +366,112 @@ function relay_to_smugmug(array $g, int $mediaId, string $part, string $name, st
     } finally {
         @unlink($part);
     }
+}
+
+// ------------------------------------------------------------- find my photo (faces)
+// The photographer's browser finds faces and sends only their "face prints" (128 numbers each).
+// The client's browser does the same for a selfie; only the numbers are compared here. No photo of a face is stored.
+function face_decode(string $b64): ?array {
+    $bin = base64_decode($b64, true);
+    if ($bin === false || strlen($bin) !== 512) return null;
+    $v = array_values(unpack('g128', $bin));
+    foreach ($v as $x) if (!is_finite($x)) return null;
+    return $v;
+}
+
+function route_face_save(): void {
+    $u = require_user();
+    $st = db()->prepare('SELECT m.id, m.gallery_id FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ? AND g.user_id = ?');
+    $st->execute([int_in('id'), $u['id']]);
+    $m = $st->fetch();
+    if (!$m) fail('File not found.', 404);
+    $faces = array_slice((array)(input()['faces'] ?? []), 0, 150);
+    $ok = [];
+    foreach ($faces as $f) if (is_string($f) && face_decode($f) !== null) $ok[] = $f;
+    $pdo = db();
+    $pdo->beginTransaction();
+    $pdo->prepare('DELETE FROM faces WHERE media_id = ?')->execute([$m['id']]);
+    $ins = $pdo->prepare('INSERT INTO faces (gallery_id, media_id, d) VALUES (?, ?, ?)');
+    foreach ($ok as $f) $ins->execute([$m['gallery_id'], $m['id'], $f]);
+    $pdo->prepare('UPDATE media SET faces_done = 1 WHERE id = ?')->execute([$m['id']]);
+    $pdo->commit();
+    out(['saved' => count($ok)]);
+}
+
+/** Photos of a gallery that have not been scanned for faces yet. */
+function route_face_todo(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('gallery'));
+    $st = db()->prepare("SELECT id FROM media WHERE gallery_id = ? AND state = 'ready' AND is_video = 0 AND faces_done = 0 ORDER BY id");
+    $st->execute([$g['id']]);
+    out(['ids' => array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN))]);
+}
+
+/** A mid-size copy of one photo (owner only), so the browser can scan photos uploaded earlier. */
+function route_face_src(): void {
+    $u = require_user();
+    $st = db()->prepare("SELECT m.* FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ? AND g.user_id = ? AND m.state = 'ready'");
+    $st->execute([int_in('id'), $u['id']]);
+    $m = $st->fetch();
+    if (!$m) fail('File not found.', 404);
+    session_write_close();
+    $url = smug_face_size_url($m['image_uri']);
+    if ($url === '') fail('Photo is not ready in cloud storage yet.', 409);
+    $get = function (bool $signed) use ($url) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 90, CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_HTTPHEADER => $signed ? ['Authorization: ' . smug_oauth_header('GET', $url)] : []]);
+        $bin = curl_exec($ch);
+        $r = [$bin, (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)];
+        curl_close($ch);
+        return $r;
+    };
+    [$bin, $code, $type] = $get(false);                       // photo addresses are usually open links
+    if ($bin === false || $code !== 200) [$bin, $code, $type] = $get(true);   // otherwise ask with the SmugMug key
+    if ($bin === false || $code !== 200) fail('Could not load the photo from cloud storage.', 502);
+    header('Content-Type: ' . ($type ?: 'image/jpeg'));
+    header('Cache-Control: private, max-age=600');
+    echo $bin;
+    exit;
+}
+
+function route_gallery_video_toggle(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    db()->prepare('UPDATE galleries SET show_videos = ? WHERE id = ?')->execute([int_in('allow') ? 1 : 0, $g['id']]);
+    out();
+}
+
+function route_gallery_face_toggle(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    db()->prepare('UPDATE galleries SET face_search = ? WHERE id = ?')->execute([int_in('allow') ? 1 : 0, $g['id']]);
+    out();
+}
+
+/** Client: compare a selfie's face print with every face in this gallery. */
+function route_share_face(): void {
+    $g = gallery_by_token();
+    if ((int)$g['face_search'] !== 1) fail('Find my photos is turned off for this gallery.', 403);
+    $q = face_decode((string)(input()['d'] ?? ''));
+    if ($q === null) fail('Could not read your face. Please try another selfie.');
+    $st = db()->prepare("SELECT f.media_id, f.d FROM faces f JOIN media m ON m.id = f.media_id WHERE f.gallery_id = ? AND m.state = 'ready'");
+    $st->execute([$g['id']]);
+    $best = [];
+    while ($r = $st->fetch()) {
+        $bin = base64_decode($r['d']);
+        if (strlen($bin) !== 512) continue;
+        $v = unpack('g128', $bin);
+        $sum = 0.0;
+        for ($i = 0; $i < 128; $i++) { $d = $v[$i + 1] - $q[$i]; $sum += $d * $d; }
+        $dist = sqrt($sum);
+        $mid = (int)$r['media_id'];
+        if (!isset($best[$mid]) || $dist < $best[$mid]) $best[$mid] = $dist;
+    }
+    $limit = 0.55;   // face-api.js: same person is usually below 0.5; a little room for wedding light
+    $hits = array_filter($best, fn($d) => $d < $limit);
+    asort($hits);
+    out(['ids' => array_map('intval', array_keys($hits)), 'scores' => array_map(fn($d) => round($d, 3), array_values($hits))]);
 }
 
 // ------------------------------------------------------------- folders inside a gallery
@@ -386,13 +538,14 @@ function route_media_move(): void {
 
 /** Media visible to its owner, or to whoever has the gallery share token (t). */
 function media_access(bool $forDownload = false): array {
-    $st = db()->prepare('SELECT m.*, g.user_id AS owner_id, g.share_token, g.allow_download FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ?');
+    $st = db()->prepare('SELECT m.*, g.user_id AS owner_id, g.share_token, g.allow_download, g.show_videos FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ?');
     $st->execute([int_in('id')]);
     $m = $st->fetch();
     $u = current_user();
     if ($m && $u && ((int)$u['id'] === (int)$m['owner_id'])) return $m;
     $t = (string)($_GET['t'] ?? '');
-    if ($m && $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)) return $m;
+    if ($m && $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)
+        && ((int)$m['show_videos'] === 1 || (int)$m['is_video'] === 0)) return $m;
     http_response_code(404);
     exit('Not found');
 }
@@ -534,10 +687,11 @@ function route_share(): void {
     $g = gallery_by_token();
     $owner = db()->prepare('SELECT name FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
-    $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready' ORDER BY m.id");
+    $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
     $st->execute([$g['id']]);
     out([
-        'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1],
+        'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1,
+            'face_search' => (int)$g['face_search'] === 1 && face_stats((int)$g['id'])['faces'] > 0],
         'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder']], $st->fetchAll()),
         'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
@@ -547,7 +701,7 @@ function route_share(): void {
 function route_share_toggle(): void {
     $g = gallery_by_token();
     if ((int)$g['submitted_at'] > 0) fail('Selection already submitted.', 409);
-    $st = db()->prepare('SELECT id FROM media WHERE id = ? AND gallery_id = ?');
+    $st = db()->prepare('SELECT id FROM media WHERE id = ? AND gallery_id = ?' . ((int)$g['show_videos'] === 1 ? '' : ' AND is_video = 0'));
     $st->execute([int_in('mid'), $g['id']]);
     $mid = $st->fetchColumn();
     if (!$mid) fail('Photo not found.', 404);
@@ -808,7 +962,7 @@ try {
     if ($r === 'rz_webhook') route_rz_webhook();
 
     start_session();
-    $publicPost = ['share_toggle', 'share_submit'];                 // client page (share token is the key)
+    $publicPost = ['share_toggle', 'share_submit', 'share_face'];                 // client page (share token is the key)
     if ($method === 'POST' && !in_array($r, $publicPost, true)) check_csrf();
 
     $fn = 'route_' . $r;

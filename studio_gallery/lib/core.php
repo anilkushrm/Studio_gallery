@@ -27,12 +27,48 @@ function sg_data_dir(): string {
     return $dir;
 }
 
+/**
+ * Reads are buffered: all rows are taken at once and the read is closed straight away.
+ * An open read keeps a lock on SQLite; when several uploads finish together, a later write in the same request
+ * then fails with "database is locked". Buffering removes that, so busy_timeout can do its job.
+ */
+class SGStmt extends PDOStatement {
+    private ?array $buf = null;
+    protected function __construct() {}
+    public function execute(?array $params = null): bool { $this->buf = null; return parent::execute($params); }
+    private function load(): void {
+        if ($this->buf !== null) return;
+        $this->buf = $this->columnCount() > 0 ? parent::fetchAll(PDO::FETCH_BOTH) : [];
+        $this->closeCursor();
+    }
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed {
+        $this->load();
+        $row = array_shift($this->buf);
+        if ($row === null) return false;
+        if ($mode === PDO::FETCH_DEFAULT || $mode === PDO::FETCH_ASSOC) return array_filter($row, 'is_string', ARRAY_FILTER_USE_KEY);
+        if ($mode === PDO::FETCH_NUM) return array_values(array_filter($row, 'is_int', ARRAY_FILTER_USE_KEY));
+        return $row;
+    }
+    public function fetchColumn(int $column = 0): mixed {
+        $this->load();
+        $row = array_shift($this->buf);
+        return $row === null ? false : $row[$column];
+    }
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array {
+        $out = [];
+        if ($mode === PDO::FETCH_COLUMN) { while (($v = $this->fetchColumn((int)($args[0] ?? 0))) !== false) $out[] = $v; return $out; }
+        while (($r = $this->fetch($mode)) !== false) $out[] = $r;
+        return $out;
+    }
+}
+
 function db(): PDO {
     static $pdo = null;
     if ($pdo) return $pdo;
     $pdo = new PDO('sqlite:' . sg_data_dir() . '/app.sqlite');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, ['SGStmt', []]);
     $pdo->exec('PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 8000;');
     $pdo->exec("
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
@@ -109,6 +145,18 @@ function db(): PDO {
     foreach (["ALTER TABLE media ADD COLUMN folder TEXT NOT NULL DEFAULT ''", "ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT 'ready'", 'ALTER TABLE media ADD COLUMN error TEXT'] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
+    // Find my photo (faces): one row per face found in a photo; d = 128 numbers (float32, base64)
+    foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT'] as $sql) {
+        try { $pdo->exec($sql); } catch (Throwable $e) {}
+    }
+    $pdo->exec('CREATE TABLE IF NOT EXISTS faces (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
+        media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+        d TEXT NOT NULL
+    )');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS faces_gallery ON faces (gallery_id)');
+    $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS media_upload_key ON media (upload_key)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS folders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,

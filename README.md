@@ -61,3 +61,15 @@ SmugMug के API Terms में "service bureau / application service" चल
   - `lib/core.php` (database, login), `lib/smugmug.php` (SmugMug), `lib/razorpay.php` (payment)
   - `assets/`: CSS और JavaScript
 - `mockups/`: शुरुआत में बनाए गए डिज़ाइन की इमेज
+
+## नए फ़ीचर (दिसंबर 2026)
+
+- **Folders:** हर gallery में folder बनाइए (Haldi, Wedding…)। कंप्यूटर से पूरा folder drag करें तो नाम वही रहता है। फ़ोटो को folder पर drag करके या "☑ Select" से move करें। Folder delete करने पर फ़ाइलें नहीं मिटतीं।
+- **Repeat skip:** "Skip files already uploaded (same name)" चालू हो तो जो फ़ोटो (same नाम + same size) पहले से है, वह दोबारा अपलोड नहीं होती।
+- **Show videos to client:** बंद करने पर क्लाइंट के link में सिर्फ़ फ़ोटो दिखती हैं।
+- **🤳 Find my photos:** क्लाइंट selfie लेकर अपनी फ़ोटो ढूँढ सकता है। Face scan फ़ोटोग्राफ़र के browser में होता है, सिर्फ़ face code (128 नंबर) सेव होता है। क्लाइंट की selfie अपलोड नहीं होती। Library: face-api.js (jsDelivr से)।
+- **तेज़ upload:** 6 हिस्से एक साथ, server पीछे से SmugMug पर भेजता है।
+
+## Hostinger CDN
+
+`studiogallery` subdomain पर **Hostinger CDN बंद ही रखें**। CDN चालू होने पर upload लगभग 3 गुना धीमा हो जाता है (जाँच: CDN से 0.6 MB/s, सीधे server पर 1.5–2 MB/s)।

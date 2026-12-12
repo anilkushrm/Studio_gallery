@@ -4,6 +4,7 @@
   const $app = document.getElementById('app');
   const token = new URLSearchParams(location.search).get('t') || '';
   let data, mine = false, folder = null;   // folder: null = all photos
+  let faceIds = null;                       // Find my photos result (ids, best match first)
 
   const q = (m, what) => `api.php?r=${what}&id=${m.id}&t=${encodeURIComponent(token)}`;
   const item = (m) => ({ ...m, view: q(m, 'view'), download: data.gallery.allow_download ? q(m, 'download') : '' });
@@ -19,7 +20,8 @@
     const cover = media.find((m) => !m.is_video);
     const folders = data.folders || [];
     if (folder !== null && !folders.some((f) => f.name === folder)) folder = null;
-    const scope = media.filter((m) => folder === null || m.folder === folder);
+    let scope = media.filter((m) => folder === null || m.folder === folder);
+    if (faceIds) { const rank = new Map(faceIds.map((id, i) => [id, i])); scope = media.filter((m) => rank.has(m.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id)); }
     const shown = mine ? scope.filter((m) => m.selected) : scope;
     const unfiled = media.filter((m) => !m.folder).length;
     const fchip = (val, label, c) => `<a href="#" class="fchip ${val === folder ? 'on' : ''}" data-folder="${val === null ? '\u0000' : esc(val)}">${label} <i>${c}</i></a>`;
@@ -31,11 +33,15 @@
       <div class="cbar">
         <div class="count"><b>♥ <span id="cnt">${sel.length}</span></b> selected <span class="muted">of ${media.length}</span></div>
         <div class="seg small"><a href="#" class="${mine ? '' : 'on'}" data-f="all">All</a><a href="#" class="${mine ? 'on' : ''}" data-f="mine">Selected</a></div>
+        ${g.face_search ? `<button class="btn sm face-btn" id="findMe">🤳 Find my photos</button>` : ''}
         <div class="sp"></div>
         ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? "this folder" : "all"}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button>` : ''}
         ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit selection →</button>'}
       </div>
-      ${folders.length ? `<div class="folders cfolders">${fchip(null, '🗂 All photos', media.length)}${unfiled ? fchip('', '🏠 Main', unfiled) : ''}${folders.map((f) => fchip(f.name, '📁 ' + esc(f.name), f.count)).join('')}</div>` : ''}
+      ${g.face_search && !faceIds ? `<div class="face-cta"><button class="btn face-btn" data-findme>🤳 Find my photos with a selfie</button></div>` : ''}
+      ${faceIds ? `<div class="facebar"><span><b>🤳 Your photos</b> — ${faceIds.length ? `we found you in <b>${faceIds.length}</b> photo${faceIds.length > 1 ? 's' : ''}. Tap ♥ to select them for print.` : 'no matching photos found. Try a clearer selfie with good light.'}</span>
+        <span class="sp"></span><button class="btn sm" id="findAgain">Try another selfie</button><button class="btn sm" id="faceClear">Show all photos ✕</button></div>` : ''}
+      ${folders.length && !faceIds ? `<div class="folders cfolders">${fchip(null, '🗂 All photos', media.length)}${unfiled ? fchip('', '🏠 Main', unfiled) : ''}${folders.map((f) => fchip(f.name, '📁 ' + esc(f.name), f.count)).join('')}</div>` : ''}
       <main class="cgrid" id="grid">${shown.length ? shown.map((m, i) => `<div class="tile ${m.selected ? 'selring' : ''}">
           <img loading="lazy" src="${q(m, 'thumb')}" alt="" data-open="${i}" style="cursor:zoom-in">
           ${m.is_video ? '<span class="vbadge">▶ VIDEO</span>' : ''}
@@ -44,6 +50,11 @@
         : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>`;
 
     document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); mine = a.dataset.f === 'mine'; render(); }));
+    const fm = document.getElementById('findMe'), fa = document.getElementById('findAgain'), fc = document.getElementById('faceClear');
+    if (fm) fm.onclick = findMe;
+    document.querySelectorAll('[data-findme]').forEach((b) => (b.onclick = findMe));
+    if (fa) fa.onclick = findMe;
+    if (fc) fc.onclick = () => { faceIds = null; render(); };
     document.querySelectorAll('.fchip[data-folder]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); folder = a.dataset.folder === '\u0000' ? null : a.dataset.folder; render(); }));
     const dlAll = document.getElementById('dlAll'), dlSel = document.getElementById('dlSel');
     if (dlAll) dlAll.onclick = () => SG.downloadMany(scope.map(item), folder ? g.title + ' - ' + folder.replace(/ \/ /g, ' - ') : g.title);
@@ -60,6 +71,40 @@
         document.querySelector('.lb').addEventListener('click', (ev) => { if (ev.target.closest('[data-a=x]') || ev.target.classList.contains('lb')) render(); });
       }
     });
+  }
+
+  // Find my photos: the selfie stays on this phone; only its face print (128 numbers) is sent to be compared.
+  function findMe() {
+    const d = SG.modal(`<div><h3>🤳 Find my photos</h3>
+      <p class="sub">Take a selfie (or choose a clear photo of your face). We will show every photo you are in.</p>
+      <p class="muted small" style="margin-top:8px">🔒 Your selfie is <b>not uploaded or saved</b>. It is read on this phone only, and just a face code is matched with this gallery.</p>
+      <div class="btnrow" style="margin-top:16px;flex-wrap:wrap">
+        <label class="btn gold">📷 Take selfie<input type="file" accept="image/*" capture="user" id="selfieCam" hidden></label>
+        <label class="btn">🖼 Choose photo<input type="file" accept="image/*" id="selfieFile" hidden></label></div>
+      <p class="sub" id="faceMsg" style="margin-top:14px"></p>
+      <div class="row-end"><button type="button" class="btn" data-close>Close</button></div></div>`);
+    const msg = d.querySelector('#faceMsg');
+    const go = async (input) => {
+      const file = input.files[0]; input.value = '';
+      if (!file) return;
+      d.querySelectorAll('label.btn').forEach((b) => b.classList.add('disabled'));
+      try {
+        msg.textContent = 'Loading face finder… (first time takes a few seconds)';
+        const mod = await import(new URL('assets/faces.js?v=202612122118', location.href).href);
+        await mod.load();
+        msg.textContent = 'Looking for your face…';
+        const print = await mod.selfiePrint(file);
+        if (!print) { msg.innerHTML = '<b style="color:var(--red)">No face found.</b> Please take a clear selfie, facing the camera, in good light.'; return; }
+        msg.textContent = 'Finding your photos…';
+        const r = await api('share_face', { t: token, d: print });
+        faceIds = r.ids; mine = false; folder = null; d.close(); render();
+        window.scrollTo({ top: document.querySelector('.cbar').offsetTop, behavior: 'smooth' });
+      } catch (err) {
+        msg.innerHTML = '<b style="color:var(--red)">Could not search:</b> ' + esc(err.message);
+      } finally { d.querySelectorAll('label.btn').forEach((b) => b.classList.remove('disabled')); }
+    };
+    d.querySelector('#selfieCam').onchange = (e) => go(e.target);
+    d.querySelector('#selfieFile').onchange = (e) => go(e.target);
   }
 
   async function toggle(m) {

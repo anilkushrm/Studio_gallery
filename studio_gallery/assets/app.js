@@ -225,7 +225,7 @@
           ${canUpload ? `<label class="drop" id="drop"><input type="file" id="files" multiple accept="image/*,video/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2">
             <b>Drag &amp; drop photos, videos or whole folders here</b> or <u>browse files</u><br><small>Uploading into: <b>${targetLabel}</b> · folders you drop keep their names</small></label>
             <div class="btnrow" style="margin-top:10px"><label class="btn sm">📁 Upload a whole folder<input type="file" id="dirs" webkitdirectory multiple hidden></label>
-            <span class="muted small">Files go up 6 parts at a time, then the server saves them to SmugMug in the background.</span></div>`
+            <label class="switch small-switch"><input type="checkbox" id="skipDup" ${localStorage.getItem('sg_skip_dup') === '0' ? '' : 'checked'}> Skip files already uploaded (same name)</label></div>`
             : '<div class="flash warn">Your plan is not active. <a href="#/plan">Buy a plan</a> to upload.</div>'}
         </section>
         <section class="panel"><h4>Share with client</h4>
@@ -238,6 +238,10 @@
           <div class="btnrow" style="margin-top:12px">${g.submitted_at ? '<button class="btn sm" id="unlock">Allow client to edit again</button>' : ''}<button class="btn sm" id="newlink">New link</button></div>
           <div class="dl-row"><label class="switch"><input type="checkbox" id="allowDl" ${g.allow_download ? 'checked' : ''}> Client can download photos</label>
             <span class="muted">${g.allow_download ? 'Client can view and download from the link.' : 'Client can only view and select.'}</span></div>
+          <div class="dl-row"><label class="switch"><input type="checkbox" id="showVid" ${g.show_videos ? 'checked' : ''}> Show videos to client</label>
+            <span class="muted">${g.show_videos ? 'Client sees photos and videos.' : 'Client sees photos only (videos hidden).'}</span></div>
+          <div class="dl-row"><label class="switch"><input type="checkbox" id="allowFace" ${g.face_search ? 'checked' : ''}> 🤳 Find my photos (by face)</label>
+            <span class="muted" id="faceInfo">${g.face_search ? faceLine(j.faces) : 'Off — client cannot search by selfie.'}</span></div>
         </section>
       </div>
       <section class="panel" style="margin-bottom:22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -283,6 +287,10 @@
     };
     $('unlock') && ($('unlock').onclick = async () => { await api('gallery_unlock', { id }); toast('Client can change the selection again'); rerender(); });
     $('newlink').onclick = async () => { if (!confirm('Old link will stop working. Continue?')) return; await api('gallery_newlink', { id }); toast('New link created'); rerender(); };
+    $('showVid').onchange = async (e) => { await api('gallery_video_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client link now shows photos and videos' : 'Client link now shows photos only'); rerender(); };
+    $('allowFace').onchange = async (e) => { await api('gallery_face_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Clients can find their photos with a selfie' : 'Find my photos turned off'); rerender(); };
+    FACE.on[id] = g.face_search;
+    if (g.face_search && j.faces.todo > 0 && !sending && !UP.files.some((x) => !x.finished)) faceScanGallery(id);
     $('allowDl').onchange = async (e) => { await api('gallery_download_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client can download now' : 'Client download turned off'); rerender(); };
 
     // ---- folders
@@ -375,6 +383,58 @@
     if (sending) refreshGallerySoon(id, 5000);
   }
 
+  // ------------------------------------------------------------------ find my photo: scan faces
+  // Runs in this browser: photos just uploaded are scanned from the file on your computer (no extra download);
+  // older photos are fetched once in mid size. Only face prints (numbers) are saved, never face pictures.
+  const FACE_VER = '202612122118';
+  const FACE = { q: [], queued: new Set(), running: false, done: 0, total: 0, on: {}, pill: null, broken: false };
+  function faceLine(fs) {
+    if (!fs) return '';
+    if (!fs.scanned && !fs.todo) return 'Clients can take a selfie to find their photos.';
+    return `${n(fs.scanned)} photos scanned · ${n(fs.faces)} faces found${fs.todo ? ` · ${n(fs.todo)} to scan` : ''}`;
+  }
+  function facePill() {
+    if (!FACE.pill || !document.body.contains(FACE.pill)) { FACE.pill = document.createElement('div'); FACE.pill.className = 'facepill'; document.body.appendChild(FACE.pill); }
+    FACE.pill.textContent = FACE.done < FACE.total ? `🙂 Scanning faces for “Find my photos” · ${n(FACE.done)} / ${n(FACE.total)}` : `🙂 Face scan done · ${n(FACE.total)} photos`;
+    if (FACE.done >= FACE.total) setTimeout(() => { if (!FACE.running && FACE.pill) { FACE.pill.remove(); FACE.pill = null; } }, 4000);
+  }
+  function faceAdd(item) {
+    if (FACE.broken || FACE.queued.has(item.id)) return;
+    FACE.queued.add(item.id); FACE.q.push(item); FACE.total++;
+    faceRun();
+  }
+  async function faceScanGallery(galleryId) {
+    if (FACE.broken) return;
+    try { const r = await api('face_todo', { gallery: galleryId }, { method: 'GET' }); r.ids.forEach((id) => faceAdd({ id, blob: null, galleryId })); } catch {}
+  }
+  async function faceRun() {
+    if (FACE.running) return;
+    FACE.running = true;
+    let mod;
+    try { mod = await import(new URL('assets/faces.js?v=' + FACE_VER, location.href).href); facePill(); await mod.load(); }
+    catch (err) { FACE.broken = true; FACE.running = false; if (FACE.pill) FACE.pill.remove(); toast('Face scan could not start in this browser: ' + err.message, true); return; }
+    const touched = new Set();
+    while (FACE.q.length) {
+      const it = FACE.q.shift();
+      // keep uploads first: wait while many parts are on their way
+      while (UP.reqs >= UP.MAXREQ) await new Promise((r) => setTimeout(r, 400));
+      let prints = null;
+      try {
+        if (it.blob) { try { prints = await mod.facePrints(it.blob); } catch { prints = null; } }
+        if (prints === null) {
+          const res = await fetch('api.php?r=face_src&id=' + it.id, { credentials: 'same-origin' });
+          if (!res.ok) throw new Error('photo not ready');
+          prints = await mod.facePrints(await res.blob());
+        }
+        await api('face_save', { id: it.id, faces: prints });
+        touched.add(it.galleryId);
+      } catch { FACE.queued.delete(it.id); /* tried again next time the gallery opens */ }
+      FACE.done++; facePill();
+    }
+    FACE.running = false; facePill();
+    for (const gid of touched) if (location.hash === '#/g/' + gid) refreshGallerySoon(gid, 800);
+  }
+
   // ------------------------------------------------------------------ uploads
   // Files are cut into parts and up to 6 parts travel at the same time (several files, or several parts of one
   // big video). The queue lives outside the page, so uploads keep going while you switch folders or galleries.
@@ -408,11 +468,23 @@
     window.onbeforeunload = left ? () => 'Uploads are still running' : null;
   }
 
-  function enqueue(galleryId, chunkSize, items) {
+  async function enqueue(galleryId, chunkSize, items, skipDup) {
+    let skipped = 0, dups = 0;
+    items = items.filter(({ file }) => isMedia(file) || (skipped++, false));
+    if (skipDup && items.length) {
+      const key = (f) => f.name.toLowerCase() + '|' + f.size;
+      const seen = new Set(UP.files.filter((x) => x.galleryId === galleryId && !x.failedOut).map((x) => key(x.file)));
+      items = items.filter(({ file }) => { const k = key(file); if (seen.has(k)) { dups++; return false; } seen.add(k); return true; });
+      try {
+        const r = await api('upload_check', { gallery: galleryId, files: items.map(({ file }) => ({ name: file.name, size: file.size })) });
+        const d = new Set(r.duplicates); dups += d.size;
+        items = items.filter((_, i) => !d.has(i));
+      } catch (err) { toast('Could not check for repeated files: ' + err.message, true); }
+    }
+    if (dups) toast(`↷ ${n(dups)} file${dups > 1 ? 's' : ''} already uploaded — skipped`);
+    if (!items.length) { if (skipped) toast(`${skipped} file(s) skipped — only photos and videos can be uploaded`, true); return; }
     const list = upPanel().querySelector('#upList');
-    let skipped = 0;
     for (const { file, folder } of items) {
-      if (!isMedia(file)) { skipped++; continue; }
       const parts = Math.max(1, Math.ceil(file.size / chunkSize));
       const row = document.createElement('div'); row.className = 'pi';
       row.innerHTML = `<span title="${esc((folder ? folder + ' / ' : '') + file.name)}">${folder ? '<small class="muted">📁 ' + esc(folder) + ' / </small>' : ''}${esc(file.name)}</span><div class="bar"><i></i></div><span class="st">Waiting</span>`;
@@ -477,7 +549,7 @@
             bar.style.width = p + '%'; st.textContent = p + '%';
           });
           f.got++;
-          if (r.done) { finish(f, true); }
+          if (r.done) { f.mediaId = r.id; finish(f, true); }
           else if (f.got === f.parts && !f.finished) { st.textContent = 'Joining…'; }
           break;
         } catch (err) {
@@ -502,12 +574,13 @@
     bar.style.width = '100%';
     if (ok) { UP.done++; bar.className = 'ok'; st.textContent = '✓ Done'; st.className = 'st ok'; f.row.classList.add('done'); }
     else {
-      UP.failed++; f.next = f.parts; bar.className = 'bad'; st.textContent = '✗ Failed'; st.className = 'st bad'; f.row.title = msg;
+      UP.failed++; f.failedOut = true; f.next = f.parts; bar.className = 'bad'; st.textContent = '✗ Failed'; st.className = 'st bad'; f.row.title = msg;
       toast(f.file.name + ': ' + msg, true);
     }
     UP.sent += f.file.size - f.loaded.reduce((a, b) => a + b, 0); f.loaded.fill(0); f.loaded[0] = f.file.size;
     upStatus();
     if (ok && location.hash === '#/g/' + f.galleryId) refreshGallerySoon(f.galleryId, 1500);
+    if (ok && f.mediaId && FACE.on[f.galleryId] !== false && /^image\//.test(f.file.type || guessType(f.file.name)) && !RAW_EXT.test(f.file.name)) faceAdd({ id: f.mediaId, blob: f.file, galleryId: f.galleryId });
   }
 
   // Walk dropped folders (Chrome, Edge, Safari, Firefox) and keep each file's folder path
@@ -527,7 +600,9 @@
 
   function bindUploadInputs(galleryId, chunkSize, target) {
     const drop = document.getElementById('drop'), input = document.getElementById('files'), dirs = document.getElementById('dirs');
-    const add = (list) => enqueue(galleryId, chunkSize, list.map(({ file, dir }) => ({ file, folder: joinFolder(target, dir) })));
+    const skip = document.getElementById('skipDup');
+    skip.onchange = () => localStorage.setItem('sg_skip_dup', skip.checked ? '1' : '0');
+    const add = (list) => enqueue(galleryId, chunkSize, list.map(({ file, dir }) => ({ file, folder: joinFolder(target, dir) })), skip.checked);
     input.onchange = () => { add([...input.files].map((file) => ({ file, dir: '' }))); input.value = ''; };
     dirs.onchange = () => { add([...dirs.files].map((file) => ({ file, dir: (file.webkitRelativePath || '').split('/').slice(0, -1).join('/') }))); dirs.value = ''; };
     const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');

@@ -192,6 +192,16 @@ function smug_image(string $imageUri): ?array {
     return $code === 200 ? ($res['Response']['Image'] ?? null) : null;
 }
 
+/** A mid-size JPEG of a photo (about 1280 px) for face scanning; falls back to the largest size. */
+function smug_face_size_url(string $imageUri): string {
+    [$code, $res] = smug_api('GET', $imageUri . '!sizes');
+    if ($code === 200) {
+        $s = $res['Response']['ImageSizes'] ?? [];
+        foreach (['X2LargeImageUrl', 'XLargeImageUrl', 'LargeImageUrl', 'X3LargeImageUrl', 'MediumImageUrl'] as $k) if (!empty($s[$k])) return (string)$s[$k];
+    }
+    return smug_largest_url($imageUri, false);
+}
+
 function smug_largest_url(string $imageUri, bool $video): string {
     [$code, $res] = smug_api('GET', $imageUri . ($video ? '!largestvideo' : '!largestimage'));
     if ($code !== 200) return '';
