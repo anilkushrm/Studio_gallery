@@ -51,7 +51,7 @@
     $app.innerHTML = `<main class="wrap narrow" style="padding-top:60px"><h1>Create admin account</h1>
       <p class="sub">First time only. Open hPanel → File Manager and open this file — the 8-character code is written inside it:</p>
       <p class="copybox" style="margin:8px 0 4px"><input readonly value="${esc(setupFile || 'studio_gallery_data/SETUP_CODE.txt')}"></p>
-      <p class="hint">Tip: File Manager opens inside <b>public_html</b>. Go one folder <b>up</b> (to your domain folder) — <b>studio_gallery_data</b> is there, next to public_html. If it isn't there, look for a <b>data</b> folder inside your website folder.</p>
+      <p class="hint">In File Manager it is in the same folder as <b>admin.html</b> and <b>api.php</b> (refresh the file list if you don't see it). The code is 8 characters, like <b>0F66346D</b>.</p>
       <section class="panel"><div id="err"></div><form id="f">
         <label>Setup code</label><input name="code" required placeholder="8 characters" autocomplete="off">
         <label>Your name</label><input name="name" required maxlength="80">

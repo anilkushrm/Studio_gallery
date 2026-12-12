@@ -131,7 +131,11 @@ function setup_code(): string {
         set_setting('setup_code', $code);
     }
     $f = sg_data_dir() . '/SETUP_CODE.txt';
-    if (!is_file($f)) @file_put_contents($f, "Studio Gallery admin setup code: $code\nOpen admin.html on your website and enter this code once.\n");
+    $txt = "Studio Gallery admin setup code: $code\nOpen admin.html on your website and enter this code once.\n";
+    if (!is_file($f)) @file_put_contents($f, $txt);
+    // Copy next to admin.html so it is easy to find in File Manager. .htaccess blocks *.txt from the web; deleted once the admin is created.
+    $f2 = dirname(__DIR__) . '/SETUP_CODE.txt';
+    if (!is_file($f2)) @file_put_contents($f2, $txt);
     return $code;
 }
 

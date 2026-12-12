@@ -22,7 +22,7 @@ function route_me(): void {
         'site' => site_info(),
         'setup_needed' => !admin_exists(),
         // only before the first admin exists: tell the owner exactly where SETUP_CODE.txt was written
-        'setup_file' => admin_exists() ? null : sg_data_dir() . '/SETUP_CODE.txt',
+        'setup_file' => admin_exists() ? null : __DIR__ . '/SETUP_CODE.txt',
     ]);
 }
 
@@ -90,7 +90,7 @@ function route_logout(): void {
 
 function route_setup_admin(): void {
     if (admin_exists()) fail('Admin already exists. Please log in.');
-    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. It is in the file SETUP_CODE.txt inside the studio_gallery_data folder.'); }
+    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. Open the file SETUP_CODE.txt (in the same folder as admin.html) and copy the 8-character code.'); }
     $name = str_in('name', 80);
     $email = strtolower(str_in('email', 120));
     $pass = (string)(input()['password'] ?? '');
@@ -105,6 +105,7 @@ function route_setup_admin(): void {
         $id = db()->lastInsertId();
     }
     @unlink(sg_data_dir() . '/SETUP_CODE.txt');
+    @unlink(__DIR__ . '/SETUP_CODE.txt');
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$id;
     out();
