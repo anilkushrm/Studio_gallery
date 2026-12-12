@@ -148,7 +148,8 @@
         <div class="full"><label>Email (login)</label><input id="ee" value="${esc(u.email)}"></div></div>
       <div class="row-end" style="justify-content:space-between;flex-wrap:wrap">
         <div class="btnrow">${u.role !== 'admin' ? (u.status === 'blocked' ? '<button class="btn sm" id="ub">Unblock</button>' : '<button class="btn sm danger-outline" id="bl">Block user</button>') : ''}
-          ${u.plan_expires_at > now && u.role !== 'admin' ? '<button class="btn sm" id="endp">End plan now</button>' : ''}</div>
+          ${u.plan_expires_at > now && u.role !== 'admin' ? '<button class="btn sm" id="endp">End plan now</button>' : ''}
+          ${u.role !== 'admin' ? '<button class="btn sm danger" id="delu">🗑 Delete user</button>' : ''}</div>
         <div class="btnrow"><button class="btn" data-close>Close</button><button class="btn pri" id="sv">Save details</button></div></div>`, (d) => {
       const $ = (id) => d.querySelector('#' + id);
       $('rp').onclick = async () => {
@@ -163,6 +164,21 @@
       $('sv').onclick = async () => { const r = await act({ action: 'edit', name: $('en').value, phone: $('eph').value, email: $('ee').value }); toast(r.message); d.close(); renderUsers(); };
       if ($('bl')) $('bl').onclick = async () => { if (!confirm('Block this user? They will not be able to log in.')) return; const r = await act({ action: 'block' }); toast(r.message); d.close(); renderUsers(); };
       if ($('ub')) $('ub').onclick = async () => { const r = await act({ action: 'unblock' }); toast(r.message); d.close(); renderUsers(); };
+      if ($('delu')) $('delu').onclick = () => {
+        d.close();
+        modal(`<form><h3 style="color:var(--red)">Delete ${esc(u.name)} completely?</h3>
+          <p class="sub">This removes the account <b>${esc(u.email)}</b>, all <b>${n(u.galleries)}</b> galleries and all <b>${n(u.files)}</b> photos &amp; videos from SmugMug. Client links stop working. <b>This cannot be undone.</b></p>
+          <p class="hint" style="margin-top:8px">Payment records are kept for your accounts.</p>
+          <label style="margin-top:14px">Type <b>DELETE</b> to confirm</label><input name="c" autocomplete="off" placeholder="DELETE">
+          <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger-solid" disabled>Delete forever</button></div></form>`, (d2) => {
+          const f = d2.querySelector('form'), b = f.querySelector('.danger-solid');
+          f.c.oninput = () => { b.disabled = f.c.value.trim() !== 'DELETE'; };
+          f.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try { const r = await SG.busy(b, () => act({ action: 'delete', confirm: f.c.value.trim() })); toast(r.message); d2.close(); renderUsers(); } catch {}
+          });
+        });
+      };
       if ($('endp')) $('endp').onclick = async () => { if (!confirm('End this user’s plan now?')) return; const r = await act({ action: 'end_plan' }); toast(r.message); d.close(); renderUsers(); };
     });
   }

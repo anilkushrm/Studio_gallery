@@ -784,10 +784,10 @@ function route_admin_stats(): void {
     $q = fn($sql, $p = []) => (function () use ($sql, $p) { $s = db()->prepare($sql); $s->execute($p); return (int)$s->fetchColumn(); })();
     $monthStart = strtotime(date('Y-m-01 00:00:00'));
     out(['stats' => [
-        'users' => $q("SELECT COUNT(*) FROM users WHERE role = 'user'"),
+        'users' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted'"),
         'active' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status = 'active' AND plan_expires_at > ?", [time()]),
-        'expired' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND plan_expires_at > 0 AND plan_expires_at <= ?", [time()]),
-        'new_month' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ?", [$monthStart]),
+        'expired' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted' AND plan_expires_at > 0 AND plan_expires_at <= ?", [time()]),
+        'new_month' => $q("SELECT COUNT(*) FROM users WHERE role = 'user' AND status != 'deleted' AND created_at >= ?", [$monthStart]),
         'revenue_month' => $q("SELECT COALESCE(SUM(amount_paise), 0) FROM payments WHERE status = 'paid' AND paid_at >= ?", [$monthStart]),
         'revenue_total' => $q("SELECT COALESCE(SUM(amount_paise), 0) FROM payments WHERE status = 'paid'"),
         'galleries' => $q('SELECT COUNT(*) FROM galleries'),
@@ -805,7 +805,7 @@ function route_admin_users(): void {
         (SELECT COALESCE(SUM(m.size), 0) FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE g.user_id = u.id) AS bytes,
         (SELECT COALESCE(SUM(amount_paise), 0) FROM payments x WHERE x.user_id = u.id AND x.status = 'paid') AS paid_total
         FROM users u LEFT JOIN plans p ON p.id = u.plan_id
-        WHERE (u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.id DESC LIMIT 500");
+        WHERE u.status != 'deleted' AND (u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.id DESC LIMIT 500");
     $st->execute([$search, $search, $search]);
     out(['users' => $st->fetchAll(), 'now' => time()]);
 }
@@ -844,6 +844,26 @@ function route_admin_user_action(): void {
         case 'unblock':
             db()->prepare("UPDATE users SET status = 'active' WHERE id = ?")->execute([$id]);
             out(['message' => 'User unblocked.']);
+        case 'delete':
+            // Removes the account, all its galleries and every photo/video in SmugMug.
+            // Payment records stay (for your accounts), marked with the deleted user's name and email.
+            if ($u['role'] === 'admin') fail('The admin account cannot be deleted.');
+            if (str_in('confirm', 20) !== 'DELETE') fail('Type DELETE to confirm.');
+            $gs = db()->prepare('SELECT id, album_key FROM galleries WHERE user_id = ?');
+            $gs->execute([$id]);
+            $errors = [];
+            foreach ($gs->fetchAll() as $g) {
+                try { smug_delete_album((string)$g['album_key']); db()->prepare('DELETE FROM galleries WHERE id = ?')->execute([$g['id']]); }
+                catch (Throwable $e) { $errors[] = $e->getMessage(); }
+            }
+            if ($errors) fail('Some galleries could not be removed from SmugMug, so the account was kept. Try again. (' . $errors[0] . ')', 502);
+            $pdo = db();
+            $pdo->beginTransaction();
+            $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
+            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0 WHERE id = ?")
+                ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
+            $pdo->commit();
+            out(['message' => $u['name'] . ' and all their galleries were deleted.']);
         case 'edit':
             $email = strtolower(str_in('email', 120));
             if (str_in('name', 80) === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Name and valid email are required.');

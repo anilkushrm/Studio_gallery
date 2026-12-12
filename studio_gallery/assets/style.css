@@ -275,3 +275,4 @@ textarea{resize:vertical}
 @media(max-width:700px){.facebar{margin:12px 14px 0}}
 .face-cta{display:none}
 @media(max-width:700px){.cbar .face-btn{display:none}.face-cta{display:block;padding:12px 14px 0}.face-cta .btn{width:100%;justify-content:center;padding:13px}}
+.btn.danger{color:var(--red);border-color:#f0c9c6}.btn.danger-solid{background:var(--red);color:#fff;border-color:var(--red)}.btn:disabled{opacity:.45;cursor:not-allowed}
