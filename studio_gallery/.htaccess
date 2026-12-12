@@ -4,3 +4,9 @@ DirectoryIndex index.html
   Require all denied
   Deny from all
 </FilesMatch>
+# Always check for a newer version of pages, scripts and styles (so updates show at once)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|css)$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
+</IfModule>
