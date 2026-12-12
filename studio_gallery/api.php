@@ -614,7 +614,11 @@ function route_rz_test(): void {
 
 function route_smug_connect(): void {
     require_admin();
-    if (!smug_has_keys()) { header('Location: admin.html#settings?e=' . rawurlencode('Save SmugMug API Key and Secret first.')); exit; }
+    if (!smug_has_keys()) {
+        $c = smug_cfg();
+        $miss = $c['key'] === '' && $c['secret'] === '' ? 'API Key and API Secret are' : ($c['key'] === '' ? 'API Key is' : 'API Secret is');
+        header('Location: admin.html#settings?e=' . rawurlencode("SmugMug $miss not saved yet. Paste them in Settings and click Save settings, then Connect.")); exit;
+    }
     try {
         [$rt, $rts] = smug_request_token(base_url() . '/api.php?r=smug_callback');
     } catch (Throwable $e) {
