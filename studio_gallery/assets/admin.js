@@ -175,7 +175,15 @@
           f.c.oninput = () => { b.disabled = f.c.value.trim() !== 'DELETE'; };
           f.addEventListener('submit', async (e) => {
             e.preventDefault();
-            try { const r = await SG.busy(b, () => act({ action: 'delete', confirm: f.c.value.trim() })); toast(r.message); d2.close(); renderUsers(); } catch {}
+            try {
+              const r = await SG.busy(b, () => api('admin_user_action', { id: u.id, action: 'delete', confirm: f.c.value.trim(), force: f.dataset.force ? 1 : 0 }));
+              toast(r.message); d2.close(); renderUsers();
+            } catch (err) {
+              if (err.code !== 'SMUG_DELETE') return toast(err.message, true);
+              f.dataset.force = '1';
+              b.textContent = 'Delete from website anyway';
+              f.querySelector('.hint').innerHTML = '<b style="color:var(--red)">' + esc(err.message) + '</b><br>Best: open Settings → Connect SmugMug account, then delete again. Or press the button to remove the user from the website now and delete the albums in SmugMug yourself.';
+            }
           });
         });
       };

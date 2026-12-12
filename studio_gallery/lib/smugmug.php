@@ -64,6 +64,13 @@ function smug_http(string $method, string $url, string $auth, $body = null): arr
     curl_close($ch);
     if ($res === false) return [0, null];
     $j = json_decode($res, true);
+    // SmugMug no longer accepts our saved login (key changed, or access removed in SmugMug): mark as not connected,
+    // so the admin panel shows "Connect SmugMug account" again instead of failing on every upload.
+    if ($code === 401 && preg_match('/oauth_problem=token_(rejected|revoked|expired)|token_rejected/i', is_string($res) ? $res : json_encode($j))
+        && preg_match('/oauth_token="[^"]+"/', $auth) && !str_contains($url, '/oauth/1.0a/')) {
+        smug_disconnect();
+        throw new Exception('SmugMug connection has expired or was removed. Admin: open Settings and click “Connect SmugMug account” again, then try once more.');
+    }
     return [$code, $j === null ? $res : $j];
 }
 

@@ -853,17 +853,19 @@ function route_admin_user_action(): void {
             $gs->execute([$id]);
             $errors = [];
             foreach ($gs->fetchAll() as $g) {
+                if (!smug_connected()) { $errors[] = 'SmugMug is not connected. Admin: Settings → Connect SmugMug account.'; continue; }
                 try { smug_delete_album((string)$g['album_key']); db()->prepare('DELETE FROM galleries WHERE id = ?')->execute([$g['id']]); }
                 catch (Throwable $e) { $errors[] = $e->getMessage(); }
             }
-            if ($errors) fail('Some galleries could not be removed from SmugMug, so the account was kept. Try again. (' . $errors[0] . ')', 502);
+            if ($errors && !int_in('force')) fail('Some galleries could not be removed from SmugMug, so the account was kept. (' . $errors[0] . ')', 502, 'SMUG_DELETE');
+            if ($errors) db()->prepare('DELETE FROM galleries WHERE user_id = ?')->execute([$id]);   // admin chose: remove from website anyway
             $pdo = db();
             $pdo->beginTransaction();
             $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
             $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0 WHERE id = ?")
                 ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
             $pdo->commit();
-            out(['message' => $u['name'] . ' and all their galleries were deleted.']);
+            out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
         case 'edit':
             $email = strtolower(str_in('email', 120));
             if (str_in('name', 80) === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Name and valid email are required.');
@@ -916,9 +918,11 @@ function route_admin_settings(): void {
 function route_admin_settings_save(): void {
     require_admin();
     $in = input();
+    $before = [setting('smug_api_key'), setting('smug_api_secret')];
     foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
     foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
-    if (array_key_exists('smug_api_key', $in) && trim((string)$in['smug_api_key']) !== '' && !empty($in['smug_api_secret'])) smug_disconnect();
+    // The SmugMug login belongs to one API key: if the key or secret really changed, connect again.
+    if ($before !== [setting('smug_api_key'), setting('smug_api_secret')]) smug_disconnect();
     // Read back what is stored, so the admin page can show exactly what was saved
     $c = smug_cfg();
     out(['message' => 'Settings saved.', 'smug_key_saved' => $c['key'] !== '', 'smug_secret_saved' => $c['secret'] !== '']);
