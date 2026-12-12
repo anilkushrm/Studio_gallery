@@ -2,12 +2,12 @@
 (() => {
   const { api, esc, n, toast, modal } = SG;
   const $app = document.getElementById('app');
-  let me = null, site = {};
+  let me = null, site = {}, setupFile = "";
 
   async function boot() {
     const j = await api('me');
     SG.csrf = j.csrf; me = j.user; site = j.site;
-    if (j.setup_needed) return renderSetup();
+    if (j.setup_needed) { setupFile = j.setup_file || ""; return renderSetup(); }
     if (!me || me.role !== 'admin') return renderLogin(me ? 'This account is not an admin.' : '');
     route();
   }
@@ -49,7 +49,9 @@
   // ------------------------------------------------------------------ setup / login
   function renderSetup() {
     $app.innerHTML = `<main class="wrap narrow" style="padding-top:60px"><h1>Create admin account</h1>
-      <p class="sub">First time only. The setup code is in the file <b>SETUP_CODE.txt</b> inside the <b>studio_gallery_data</b> folder on your hosting (hPanel → File Manager).</p>
+      <p class="sub">First time only. Open hPanel → File Manager and open this file — the 8-character code is written inside it:</p>
+      <p class="copybox" style="margin:8px 0 4px"><input readonly value="${esc(setupFile || 'studio_gallery_data/SETUP_CODE.txt')}"></p>
+      <p class="hint">Tip: File Manager opens inside <b>public_html</b>. Go one folder <b>up</b> (to your domain folder) — <b>studio_gallery_data</b> is there, next to public_html. If it isn't there, look for a <b>data</b> folder inside your website folder.</p>
       <section class="panel"><div id="err"></div><form id="f">
         <label>Setup code</label><input name="code" required placeholder="8 characters" autocomplete="off">
         <label>Your name</label><input name="name" required maxlength="80">

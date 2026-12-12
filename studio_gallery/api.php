@@ -21,6 +21,8 @@ function route_me(): void {
         'csrf' => $_SESSION['csrf'],
         'site' => site_info(),
         'setup_needed' => !admin_exists(),
+        // only before the first admin exists: tell the owner exactly where SETUP_CODE.txt was written
+        'setup_file' => admin_exists() ? null : sg_data_dir() . '/SETUP_CODE.txt',
     ]);
 }
 
