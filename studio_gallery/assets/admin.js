@@ -53,7 +53,7 @@
       <p class="copybox" style="margin:8px 0 4px"><input readonly value="${esc(setupFile || 'SETUP_CODE.php')}"></p>
       <p class="hint">In File Manager it is in the same folder as <b>admin.html</b> and <b>api.php</b> (refresh the file list if you don't see it). The code is 8 characters, like <b>0F66346D</b>.</p>
       <section class="panel"><div id="err"></div><form id="f">
-        <label>Setup code</label><input name="code" required placeholder="8 characters" autocomplete="off">
+        <label>Setup code</label><input name="code" required placeholder="8 characters, e.g. 0F66346D" autocomplete="off" maxlength="200">
         <label>Your name</label><input name="name" required maxlength="80">
         <label>Admin email (for login)</label><input name="email" type="email" required>
         <label>Password</label><input name="password" type="password" required minlength="8" placeholder="At least 8 characters">

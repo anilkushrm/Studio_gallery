@@ -90,7 +90,11 @@ function route_logout(): void {
 
 function route_setup_admin(): void {
     if (admin_exists()) fail('Admin already exists. Please log in.');
-    if (!hash_equals(setup_code(), strtoupper(str_in('code', 20)))) { note_fail(); fail('Wrong setup code. Open the file SETUP_CODE.php (in the same folder as admin.html) and copy the 8-character code.'); }
+    $given = clean_setup_code(str_in('code', 200));
+    if (!hash_equals(setup_code(), $given)) {
+        note_fail();
+        fail('Wrong setup code (you entered ' . strlen($given) . ' characters, it must be 8). Open SETUP_CODE.php in File Manager (same folder as admin.html), refresh it, and copy the code after "setup code:".');
+    }
     $name = str_in('name', 80);
     $email = strtolower(str_in('email', 120));
     $pass = (string)(input()['password'] ?? '');

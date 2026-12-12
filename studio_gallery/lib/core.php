@@ -132,8 +132,11 @@ function setup_code(): string {
     $site = dirname(__DIR__);
     $code = setting('setup_code');
     // An older version wrote SETUP_CODE.txt here, which some servers serve publicly: remove it and issue a new code.
-    foreach ([$site . '/SETUP_CODE.txt', sg_data_dir() . '/SETUP_CODE.txt'] as $old) {
-        if (is_file($old)) { @unlink($old); $code = ''; }
+    // Done only once (flag), so the code can never keep changing even if a delete fails.
+    if (setting('setup_code_v2') === '') {
+        foreach ([$site . '/SETUP_CODE.txt', sg_data_dir() . '/SETUP_CODE.txt'] as $old) @unlink($old);
+        $code = '';
+        set_setting('setup_code_v2', '1');
     }
     if ($code === '') {
         $code = strtoupper(bin2hex(random_bytes(4)));
@@ -143,6 +146,14 @@ function setup_code(): string {
     $f = $site . '/SETUP_CODE.php';
     if (!is_file($f)) @file_put_contents($f, "<?php exit; ?>\n\nStudio Gallery admin setup code: $code\n\nOpen admin.html on your website and enter this code once.\nThis file is deleted automatically after the admin account is created.\n");
     return $code;
+}
+
+/** Accept the code however it was pasted: spaces, the whole line from the file, lower case, letter O for zero. */
+function clean_setup_code(string $in): string {
+    $in = strtoupper($in);
+    if (preg_match('/CODE\s*:\s*([0-9A-FO]{8})/', $in, $m)) $in = $m[1];
+    $in = str_replace('O', '0', $in);
+    return preg_replace('/[^0-9A-F]/', '', $in);
 }
 
 function admin_exists(): bool {
