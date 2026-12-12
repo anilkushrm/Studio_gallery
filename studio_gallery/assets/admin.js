@@ -254,7 +254,7 @@
     const f = document.getElementById('sf');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      try { const r = await SG.busy(f.querySelector('.pri'), () => api('admin_settings_save', SG.formData(f))); toast(r.message); const me2 = await api('me'); site = me2.site; renderSettings(); }
+      try { const r = await SG.busy(f.querySelector('.pri'), () => api('admin_settings_save', SG.formData(f))); toast(r.message + ' SmugMug Key: ' + (r.smug_key_saved ? '✓' : '✗') + ', Secret: ' + (r.smug_secret_saved ? '✓' : '✗')); const me2 = await api('me'); site = me2.site; renderSettings(); }
       catch (err) { toast(err.message, true); }
     });
     document.getElementById('cwh').onclick = () => SG.copy(j.webhook_url);
@@ -265,7 +265,11 @@
       const key = f.elements.smug_api_key.value.trim(), secret = f.elements.smug_api_secret.value.trim();
       if (!key) return toast('Paste the SmugMug API Key first.', true);
       if (!secret && !s.smug_api_secret_set) return toast('Paste the SmugMug API Secret first.', true);
-      try { await SG.busy(e.target, () => api('admin_settings_save', SG.formData(f))); location.href = 'api.php?r=smug_connect'; }
+      try {
+        const r = await SG.busy(e.target, () => api('admin_settings_save', SG.formData(f)));
+        if (!r.smug_key_saved || !r.smug_secret_saved) return toast('Server did not store the SmugMug ' + (!r.smug_key_saved ? 'API Key' : 'API Secret') + '. Please send a screenshot of this message.', true);
+        location.href = 'api.php?r=smug_connect';
+      }
       catch (err) { toast(err.message, true); }
     };
     const sdis = document.getElementById('sdis');

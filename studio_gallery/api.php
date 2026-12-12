@@ -601,7 +601,9 @@ function route_admin_settings_save(): void {
     foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
     foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
     if (array_key_exists('smug_api_key', $in) && trim((string)$in['smug_api_key']) !== '' && !empty($in['smug_api_secret'])) smug_disconnect();
-    out(['message' => 'Settings saved.']);
+    // Read back what is stored, so the admin page can show exactly what was saved
+    $c = smug_cfg();
+    out(['message' => 'Settings saved.', 'smug_key_saved' => $c['key'] !== '', 'smug_secret_saved' => $c['secret'] !== '']);
 }
 
 function route_rz_test(): void {
