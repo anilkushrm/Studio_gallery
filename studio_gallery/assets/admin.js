@@ -100,6 +100,10 @@
         <div class="stat"><span>Galleries / files</span><b>${n(s.galleries)} / ${n(s.files)}</b></div>
         <div class="stat"><span>Storage used</span><b>${SG.bytes(s.bytes)}</b></div>
       </div>
+      ${j.expiring.length ? `<section class="panel"><h4>⚠️ Plans ending in the next 5 days</h4><div class="tbl-wrap"><table class="tbl"><tbody>
+        ${j.expiring.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="sub2">${esc(x.email)}</div></td><td>${esc(x.plan_name || 'Plan')}</td><td>Ends ${SG.date(x.plan_expires_at)}</td>
+          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin\.html$/, '')}#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
+        </tbody></table></div></section>` : ''}
       <section class="panel"><h4>Storage</h4><p>${site.smug_connected ? `<span class="chip ok"><span class="dot"></span>SmugMug connected</span> as <b>${esc(j.smug_nick)}</b> · files go to the folder <b>Studio Gallery</b>` : '<span class="chip wait">Not connected</span>'}</p></section>`);
   }
 
@@ -111,6 +115,7 @@
     const status = (u) => {
       if (u.status === 'blocked') return '<span class="chip sel">Blocked</span>';
       if (u.role === 'admin') return '<span class="chip badge-admin">Admin</span>';
+      if (u.plan_expires_at > now && u.plan_expires_at - now <= 5 * 86400) return `<span class="chip wait">Ends in ${Math.max(1, Math.ceil((u.plan_expires_at - now) / 86400))} day(s) · ${SG.date(u.plan_expires_at)}</span>`;
       if (u.plan_expires_at > now) return `<span class="chip ok">Active till ${SG.date(u.plan_expires_at)}</span>`;
       if (u.plan_expires_at > 0) return `<span class="chip wait">Expired ${SG.date(u.plan_expires_at)}</span>`;
       return '<span class="chip gray">No plan</span>';
@@ -122,13 +127,45 @@
         <td><b>${esc(u.name)}</b><div class="sub2">${esc(u.email)}</div></td>
         <td>${u.phone ? `<a href="${SG.waLink(u.phone, '')}" target="_blank" rel="noopener">${esc(u.phone)}</a>` : '—'}</td>
         <td>${status(u)}</td>
-        <td>${n(u.galleries)} galleries<div class="sub2">${n(u.files)} files · ${SG.bytes(u.bytes)}</div></td>
+        <td>${n(u.galleries)} galler${u.galleries == 1 ? "y" : "ies"}<div class="sub2">${n(u.files)} files · ${SG.bytes(u.bytes)}</div></td>
         <td>${SG.rupees(u.paid_total)}</td>
         <td>${SG.date(u.created_at)}<div class="sub2">${u.last_login_at ? 'last ' + SG.dateTime(u.last_login_at) : ''}</div></td>
-        <td class="r"><button class="btn sm" data-u="${u.id}">Manage</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users found.</td></tr>'}
+        <td class="r"><div class="btnrow" style="flex-wrap:nowrap;justify-content:flex-end">${u.role === 'admin' ? '' : u.plan_expires_at > now
+          ? `<button class="btn sm danger" data-deact="${u.id}">Deactivate</button>` : `<button class="btn sm gold" data-act="${u.id}">Activate</button>`}
+          <button class="btn sm" data-u="${u.id}">Manage</button></div></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users found.</td></tr>'}
       </tbody></table></div>`);
     document.getElementById('sf').addEventListener('submit', (e) => { e.preventDefault(); userSearch = new FormData(e.target).get('q'); renderUsers(); });
     document.querySelectorAll('[data-u]').forEach((b) => b.addEventListener('click', () => manageUser(j.users.find((u) => u.id == b.dataset.u), now)));
+    document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => activatePlan(j.users.find((u) => u.id == b.dataset.act))));
+    document.querySelectorAll('[data-deact]').forEach((b) => b.addEventListener('click', () => deactivatePlan(j.users.find((u) => u.id == b.dataset.deact))));
+  }
+
+  async function deactivatePlan(u) {
+    if (!confirm(`Deactivate ${u.name}'s plan now?\n\nUploads and client links will stop. Their files are NOT deleted — activate again any time.`)) return;
+    try { const r = await api('admin_user_action', { id: u.id, action: 'end_plan' }); toast(r.message); renderUsers(); } catch (err) { toast(err.message, true); }
+  }
+
+  // Activate (or extend) a plan for a user — e.g. after they paid you directly
+  async function activatePlan(u) {
+    const pl = (await api('admin_plans')).plans.filter((p) => p.active == 1);
+    if (!pl.length) return toast('Add a plan first (Plans & Pricing).', true);
+    const now = Date.now() / 1000;
+    modal(`<form><h3>Activate plan — ${esc(u.name)}</h3><p class="sub">${esc(u.email)}${u.plan_expires_at > now ? ' · active till ' + SG.date(u.plan_expires_at) + ' (days will be added)' : ''}</p>
+      <label style="margin-top:12px">Plan</label>
+      <div class="fopts">${pl.map((p, i) => `<label class="fopt"><input type="radio" name="plan" value="${p.id}" ${i === 0 ? 'checked' : ''}> <b>${esc(p.name)}</b> — ${SG.rupees(p.price_paise)} · ${n(p.days)} days</label>`).join('')}</div>
+      <label style="margin-top:12px">Amount received ₹ <span class="muted">(saved in Payments — leave empty for free)</span></label><input name="amount" type="number" min="0" step="1">
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn gold">Activate plan</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      const setAmt = () => { const p = pl.find((x) => x.id == f.plan.value); f.amount.value = p ? p.price_paise / 100 : ''; };
+      f.querySelectorAll('[name=plan]').forEach((r) => r.onchange = setAmt); setAmt();
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          const r = await SG.busy(f.querySelector('.gold'), () => api('admin_user_action', { id: u.id, action: 'activate_plan', plan_id: f.plan.value, amount: f.amount.value }));
+          d.close(); toast(r.message); renderUsers();
+        } catch (err) { toast(err.message, true); }
+      });
+    });
   }
 
   function manageUser(u, now) {
@@ -150,7 +187,7 @@
         <div class="full"><label>Email (login)</label><input id="ee" value="${esc(u.email)}"></div></div>
       <div class="row-end" style="justify-content:space-between;flex-wrap:wrap">
         <div class="btnrow">${u.role !== 'admin' ? (u.status === 'blocked' ? '<button class="btn sm" id="ub">Unblock</button>' : '<button class="btn sm danger-outline" id="bl">Block user</button>') : ''}
-          ${u.plan_expires_at > now && u.role !== 'admin' ? '<button class="btn sm" id="endp">End plan now</button>' : ''}
+          ${u.role !== 'admin' ? (u.plan_expires_at > now ? '<button class="btn sm danger" id="endp">Deactivate plan</button>' : '<button class="btn sm gold" id="actp">Activate plan</button>') : ''}
           ${u.role !== 'admin' ? '<button class="btn sm danger" id="delu">🗑 Delete user</button>' : ''}</div>
         <div class="btnrow"><button class="btn" data-close>Close</button><button class="btn pri" id="sv">Save details</button></div></div>`, (d) => {
       const $ = (id) => d.querySelector('#' + id);
@@ -189,7 +226,8 @@
           });
         });
       };
-      if ($('endp')) $('endp').onclick = async () => { if (!confirm('End this user’s plan now?')) return; const r = await act({ action: 'end_plan' }); toast(r.message); d.close(); renderUsers(); };
+      if ($('endp')) $('endp').onclick = () => { d.close(); deactivatePlan(u); };
+      if ($('actp')) $('actp').onclick = () => { d.close(); activatePlan(u); };
     });
   }
 

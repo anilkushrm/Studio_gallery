@@ -426,7 +426,7 @@ function route_face_src(): void {
             CURLOPT_HTTPHEADER => $signed ? ['Authorization: ' . smug_oauth_header('GET', $url)] : []]);
         $bin = curl_exec($ch);
         $r = [$bin, (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)];
-        curl_close($ch);
+        if (PHP_VERSION_ID < 80000) curl_close($ch);
         return $r;
     };
     [$bin, $code, $type] = $get(false);                       // photo addresses are usually open links
@@ -548,7 +548,7 @@ function media_access(bool $forDownload = false): array {
     if ($m && $u && ((int)$u['id'] === (int)$m['owner_id'])) return $m;
     $t = (string)($_GET['t'] ?? '');
     if ($m && $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)
-        && ((int)$m['show_videos'] === 1 || (int)$m['is_video'] === 0)) return $m;
+        && ((int)$m['show_videos'] === 1 || (int)$m['is_video'] === 0) && owner_service_on((int)$m['owner_id'])) return $m;
     http_response_code(404);
     exit('Not found');
 }
@@ -683,7 +683,20 @@ function gallery_by_token(): array {
     $st->execute([str_in('t', 40)]);
     $g = $st->fetch();
     if (!$g) fail('This selection link is not valid any more. Please ask your photographer for a new link.', 404);
+    if (!owner_service_on((int)$g['user_id'])) fail('This gallery is paused for now. Please contact your photographer.', 403, 'PAUSED');
     return $g;
+}
+
+/** Plan over = service stops (client links pause). Nothing is deleted: the owner can still log in, see and download. */
+function owner_service_on(int $ownerId): bool {
+    static $cache = [];
+    if (!isset($cache[$ownerId])) {
+        $st = db()->prepare('SELECT role, status, plan_expires_at FROM users WHERE id = ?');
+        $st->execute([$ownerId]);
+        $o = $st->fetch();
+        $cache[$ownerId] = $o && $o['status'] === 'active' && ($o['role'] === 'admin' || (int)$o['plan_expires_at'] > time());
+    }
+    return $cache[$ownerId];
 }
 
 function route_share(): void {
@@ -919,7 +932,15 @@ function route_admin_stats(): void {
         'galleries' => $q('SELECT COUNT(*) FROM galleries'),
         'files' => $q('SELECT COUNT(*) FROM media'),
         'bytes' => $q('SELECT COALESCE(SUM(size), 0) FROM media'),
-    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick')]);
+    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick'), 'expiring' => expiring_users()]);
+}
+
+/** Users whose plan ends within 5 days (so the admin can remind them). */
+function expiring_users(): array {
+    $st = db()->prepare("SELECT u.id, u.name, u.email, u.phone, u.plan_expires_at, COALESCE(p.name, '') AS plan_name FROM users u LEFT JOIN plans p ON p.id = u.plan_id
+        WHERE u.role = 'user' AND u.status = 'active' AND u.plan_expires_at > ? AND u.plan_expires_at <= ? ORDER BY u.plan_expires_at LIMIT 100");
+    $st->execute([time(), time() + 5 * 86400]);
+    return $st->fetchAll();
 }
 
 function route_admin_users(): void {
@@ -960,9 +981,21 @@ function route_admin_user_action(): void {
                     ->execute([$id, 'Manual (admin)', $days, max(0, (int)round((float)str_in('amount', 12) * 100)), 'Added by ' . $admin['email'], time(), time()]);
             }
             out(['message' => "Plan extended till " . date('d M Y', $exp) . '.']);
+        case 'activate_plan':
+            $ps = db()->prepare('SELECT * FROM plans WHERE id = ?');
+            $ps->execute([int_in('plan_id')]);
+            $plan = $ps->fetch();
+            if (!$plan) fail('Choose a plan.');
+            $exp = extend_plan($id, (int)$plan['days'], (int)$plan['id']);
+            $amt = str_in('amount', 12);
+            if ($amt !== '' && (float)$amt > 0) {
+                db()->prepare("INSERT INTO payments (user_id, plan_id, plan_name, days, amount_paise, status, source, note, created_at, paid_at) VALUES (?, ?, ?, ?, ?, 'paid', 'manual', ?, ?, ?)")
+                    ->execute([$id, $plan['id'], $plan['name'], $plan['days'], (int)round((float)$amt * 100), 'Activated by ' . $admin['email'], time(), time()]);
+            }
+            out(['message' => $plan['name'] . ' activated till ' . date('d M Y', $exp) . '.', 'expires' => $exp]);
         case 'end_plan':
             db()->prepare('UPDATE users SET plan_expires_at = ? WHERE id = ?')->execute([time() - 1, $id]);
-            out(['message' => 'Plan ended.']);
+            out(['message' => 'Plan deactivated. Uploads and client links are paused; files are kept.']);
         case 'block':
             if ($u['role'] === 'admin') fail('Admin account cannot be blocked.');
             db()->prepare("UPDATE users SET status = 'blocked' WHERE id = ?")->execute([$id]);

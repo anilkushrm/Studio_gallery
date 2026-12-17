@@ -11,7 +11,7 @@
 
   async function load() {
     try { data = await api('share', { t: token }, { method: 'GET' }); render(); }
-    catch (e) { $app.innerHTML = `<main class="wrap narrow"><h1>Link not valid</h1><p class="sub" style="margin-top:10px">${esc(e.message)}</p></main>`; }
+    catch (e) { $app.innerHTML = `<main class="wrap narrow"><h1>${e.code === "PAUSED" ? "Gallery paused" : "Link not valid"}</h1><p class="sub" style="margin-top:10px">${esc(e.message)}</p></main>`; }
   }
 
   function render() {

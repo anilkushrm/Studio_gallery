@@ -40,6 +40,7 @@
     const u = state.user;
     const planChip = u.role === 'admin' ? '<span class="chip gray hide-sm">Admin</span>'
       : u.plan_active ? `<a href="#/plan" class="chip ok hide-sm"><span class="dot"></span>Plan active till ${SG.date(u.plan_expires_at)}</a>`
+      : u.plan_expires_at ? '<a href="#/plan" class="chip sel hide-sm"><span class="dot"></span>Plan expired · Recharge</a>'
       : '<a href="#/plan" class="chip wait hide-sm"><span class="dot"></span>No active plan · Buy now</a>';
     return `<header class="nav">
       <a class="logo" href="#/dashboard"><i></i>${esc(state.site.name)}</a>
@@ -51,14 +52,28 @@
         ${u.role === 'admin' ? '<a href="admin.html">Admin Panel</a>' : ''}
       </nav><div class="sp"></div>${planChip}
       <div class="userbox"><span class="avatar" title="${esc(u.email)}">${esc((u.name.trim()[0] || '?').toUpperCase())}</span><button class="linkbtn" id="logout">Log out</button></div>
-    </header>`;
+    </header>${active === 'p' ? '' : expiryBanner()}`;
+  }
+  // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
+  function planDaysLeft() {
+    const u = state.user;
+    if (u.role === 'admin' || !u.plan_expires_at) return null;
+    return Math.ceil((u.plan_expires_at - Date.now() / 1000) / 86400);
+  }
+  function expiryBanner() {
+    const left = planDaysLeft(), u = state.user;
+    if (left === null || left > 5) return '';
+    const msg = u.plan_active
+      ? `<b>⚠️ Your plan ends ${left <= 1 ? 'within a day' : 'in ' + left + ' days'} (${SG.date(u.plan_expires_at)}).</b> <span>Recharge now, otherwise your data will be deleted.</span>`
+      : `<b>⛔ Your plan expired on ${SG.date(u.plan_expires_at)}.</b> <span>Service is stopped — uploads and client links are paused. Recharge now, otherwise your data will be deleted.</span>`;
+    return `<div class="expbar ${u.plan_active ? '' : 'over'}"><div class="wrap">${msg}<a class="btn sm gold" href="#/plan">Recharge now →</a></div></div>`;
   }
   function bindNav() {
     document.getElementById('logout')?.addEventListener('click', async () => { await api('logout', {}); await loadMe(); go('#/login'); });
   }
   function planBar() {
     const u = state.user;
-    if (u.role === 'admin' || u.plan_active) return '';
+    if (u.role === 'admin' || u.plan_active || u.plan_expires_at) return '';
     return `<div class="planbar expired"><b>${u.plan_expires_at ? 'Your plan has expired.' : 'Choose a plan to start uploading.'}</b>
       <span class="muted">You can still see and download your files. Uploading and new galleries need an active plan.</span><div class="sp"></div>
       <a class="btn gold" href="#/plan">See plans →</a></div>`;
@@ -626,10 +641,17 @@
       ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Gallery</th><th>Selected</th><th>Status</th><th>Client</th><th></th></tr></thead><tbody>
       ${rows.map((g) => `<tr><td><a href="#/g/${g.id}">${esc(g.title)}</a></td><td>♥ ${n(g.sel_count)} / ${n(g.media_count)}</td><td>${statusChip(g)}</td>
         <td>${esc(g.client_name || '—')}${g.client_note ? `<div class="sub2">“${esc(g.client_note)}”</div>` : ''}</td>
-        <td class="r"><a class="btn sm" href="#/g/${g.id}" data-sel="${g.id}">Open</a> <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ List</a></td></tr>`).join('')}
+        <td class="r"><a class="btn sm" href="#/g/${g.id}" data-sel="${g.id}">Open</a> <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ List</a> <button class="btn sm gold" data-dlsel="${g.id}" ${+g.sel_count ? '' : 'disabled'}>⬇ Download selected</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">No galleries yet.</div>'}</main>`;
     bindNav();
     document.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', () => { galleryFilter = 'selected'; }));
+    document.querySelectorAll('[data-dlsel]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const g = await SG.busy(b, () => api('gallery', { id: b.dataset.dlsel }));
+        const sel = g.media.filter((m) => m.selected && m.state === 'ready').map((m) => ({ ...m, download: `api.php?r=download&id=${m.id}` }));
+        SG.downloadMany(sel, g.gallery.title + ' - Selected');
+      } catch (err) { toast(err.message, true); }
+    }));
   }
 
   // ------------------------------------------------------------------ plans & payment
@@ -648,8 +670,10 @@
       <h1>Your plan</h1>
       <div class="planbar ${u.plan_active ? '' : 'expired'}" style="margin-top:16px">
         ${u.role === 'admin' ? '<b>You are the admin — no plan needed.</b>'
+          : u.plan_active && planDaysLeft() <= 5 ? `<b>⚠️ ${esc(u.plan_name || 'Plan')} ends on ${SG.date(u.plan_expires_at)}</b><span>Recharge now, otherwise your data will be deleted. Choose a plan below — new days are added to your current plan.</span>`
           : u.plan_active ? `<b>✓ ${esc(u.plan_name || 'Plan')} active</b><span class="muted">till ${SG.date(u.plan_expires_at)}. Paying again adds more days.</span>`
-          : `<b>${u.plan_expires_at ? 'Plan expired on ' + SG.date(u.plan_expires_at) : 'No active plan'}</b><span class="muted">Choose a plan below to upload.</span>`}
+          : u.plan_expires_at ? `<b>⛔ Plan expired on ${SG.date(u.plan_expires_at)}</b><span>Service is stopped. Recharge now, otherwise your data will be deleted. Choose a plan below.</span>`
+          : `<b>No active plan</b><span class="muted">Choose a plan below to upload.</span>`}
       </div>
       ${pending.length ? `<div class="flash ok" style="margin-top:14px">⏳ Your <b>${esc(pending[0].plan_name)}</b> request${pending[0].utr ? ` (UTR <b>${esc(pending[0].utr)}</b>)` : ''} is <b>waiting for admin approval</b>. Your plan will start as soon as it is approved.</div>` : ''}
       ${manual && !info.upi_id && !info.has_qr ? '<div class="flash warn">Payment details are not set up yet. Please contact the admin to activate your plan.</div>' : ''}

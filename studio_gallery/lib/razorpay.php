@@ -26,7 +26,7 @@ function rz_api(string $method, string $path, ?array $body = null): array {
     if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
     $raw = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    if (PHP_VERSION_ID < 80000) curl_close($ch);
     $j = is_string($raw) ? json_decode($raw, true) : null;
     return [$code, is_array($j) ? $j : []];
 }

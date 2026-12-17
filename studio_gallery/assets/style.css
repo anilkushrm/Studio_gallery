@@ -285,3 +285,8 @@ textarea{resize:vertical}
 .form-grid select:focus{outline:2px solid #e2c48f;border-color:var(--gold)}
 .plan .offer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 -4px}
 .plan .offer s{color:var(--muted,#8a8378);font-size:18px;font-weight:600}
+.fopts{display:grid;gap:8px;margin-top:6px}
+.expbar{background:#fff4dc;border-bottom:1px solid #f0d394;color:#6b4a07;font-size:14px}
+.expbar .wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
+.expbar .btn{margin-left:auto}
+.expbar.over{background:#fde8e6;border-color:#f2b8b2;color:#8a2620}
