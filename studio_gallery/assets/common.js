@@ -38,7 +38,7 @@ const SG = {
     const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = 'Please wait…';
     try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
   },
-  waLink(num, text) { const d = String(num || '').replace(/\D/g, ''); return d ? `https://wa.me/${d.length === 10 ? '91' + d : d}?text=${encodeURIComponent(text || '')}` : ''; },
+  waLink(num, text) { const d = String(num || '').replace(/\D/g, '').replace(/^0+/, ''); return d ? `https://wa.me/${d.length === 10 ? '91' + d : d}?text=${encodeURIComponent(text || '')}` : ''; },
   copy: async (text) => { try { await navigator.clipboard.writeText(text); } catch { const i = document.createElement('textarea'); i.value = text; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); } SG.toast('Copied ✓'); },
 };
 
@@ -67,6 +67,55 @@ SG.lightbox = function (items, start, opts = {}) {
   const key = (e) => { if (e.key === 'Escape') close(); if (e.key === 'ArrowLeft') lb.querySelector('[data-a=p]')?.click(); if (e.key === 'ArrowRight') lb.querySelector('[data-a=n]')?.click(); };
   document.addEventListener('keydown', key);
   draw();
+};
+
+// Full-screen slideshow (photos only). Good on a laptop connected to a TV, or in the TV's own browser.
+SG.slideshow = function (items, title) {
+  items = items.filter((it) => !it.is_video);
+  if (!items.length) return SG.toast('No photos to show', true);
+  const s = document.createElement('div'); s.className = 'show'; s.tabIndex = -1;
+  s.innerHTML = `<img alt=""><img alt=""><div class="show-bar"><b>${SG.esc(title)}</b><span id="shN"></span><span class="sp"></span>
+    <button class="lb-btn" data-a="p" aria-label="Previous photo">‹</button><button class="lb-btn" data-a="play">Pause</button><button class="lb-btn" data-a="n" aria-label="Next photo">›</button><button class="lb-btn" data-a="x">Close</button></div>`;
+  document.body.appendChild(s); s.focus();
+  const im = s.querySelectorAll('img'), num = s.querySelector('#shN'), play = s.querySelector('[data-a=play]');
+  let i = -1, on = 0, timer, playing = true, turn = 0, idle;
+  const load = (it) => new Promise((ok) => { const p = new Image(); p.onload = () => ok(p.src); p.onerror = () => { p.onerror = () => ok(''); p.src = it.thumb; }; p.src = it.view; });
+  async function go(d) {
+    clearTimeout(timer); const my = ++turn;
+    i = (i + d + items.length) % items.length; num.textContent = `${i + 1} / ${items.length}`;
+    const src = await load(items[i]);
+    if (my !== turn || !s.isConnected) return;
+    if (src) { on = 1 - on; im[on].src = src; im[on].classList.add('on'); im[1 - on].classList.remove('on'); }
+    load(items[(i + 1) % items.length]);
+    if (playing) timer = setTimeout(() => go(1), 5000);
+  }
+  const wake = () => { s.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => s.classList.add('idle'), 3000); };
+  const close = () => { turn++; clearTimeout(timer); clearTimeout(idle); document.removeEventListener('keydown', key); document.removeEventListener('fullscreenchange', fs); s.remove(); if (document.fullscreenElement) document.exitFullscreen(); };
+  const act = (a) => { if (a === 'x') close(); else if (a === 'n') go(1); else if (a === 'p') go(-1); else if (a === 'play') { playing = !playing; play.textContent = playing ? 'Pause' : 'Play'; clearTimeout(timer); if (playing) timer = setTimeout(() => go(1), 1200); } };
+  const key = (e) => { wake(); const a = { Escape: 'x', ArrowRight: 'n', ArrowLeft: 'p', ' ': 'play' }[e.key]; if (a) { e.preventDefault(); act(a); } };
+  let was = false; const fs = () => { if (document.fullscreenElement) was = true; else if (was) close(); };
+  s.addEventListener('click', (e) => act(e.target.closest('[data-a]')?.dataset.a));
+  s.addEventListener('pointermove', wake); s.addEventListener('pointerdown', wake);
+  document.addEventListener('keydown', key); document.addEventListener('fullscreenchange', fs);
+  s.requestFullscreen?.().catch(() => {});
+  wake(); go(1);
+};
+
+// QR code of a gallery link, with a ready-to-print PNG
+SG.qr = async function (url, title, studio) {
+  if (!window.qrcode) await new Promise((ok, no) => { const t = document.createElement('script'); t.src = 'assets/qr.js'; t.onload = ok; t.onerror = () => no(new Error('Could not load. Please check your internet.')); document.head.appendChild(t); });
+  const q = window.qrcode(0, 'M'); q.addData(url); q.make();
+  const n = q.getModuleCount(), W = 1000, box = 760, cell = Math.floor(box / n), size = cell * n;
+  const c = document.createElement('canvas'); c.width = W; c.height = 1250; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, 1250); x.textAlign = 'center';
+  const text = (t, y, px, w, col) => { x.fillStyle = col; do { x.font = `${w} ${px}px Helvetica, Arial, sans-serif`; px -= 2; } while (x.measureText(t).width > 880 && px > 18); x.fillText(t, W / 2, y); };
+  text(title, 130, 66, 700, '#1d1b20'); text('Scan to see the photos', 195, 36, 400, '#5f5a64');
+  x.fillStyle = '#1d1b20'; const ox = (W - size) / 2, oy = 250;
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(ox + k * cell, oy + r * cell, cell, cell);
+  text(studio, 1130, 44, 700, '#5a0f2c');
+  const png = c.toDataURL('image/png');
+  SG.modal(`<h3>QR code</h3><p class="sub">Print it for the venue or the album cover. Guests scan it and the gallery opens.</p><img class="qrimg" src="${png}" alt="QR code for ${SG.esc(title)}">
+    <div class="row-end"><button class="btn" data-close>Close</button><a class="btn pri" href="${png}" download="${SG.esc(title.replace(/[\\/:*?"<>|]/g, '_'))} - QR.png">⬇ Download QR</a></div>`);
 };
 
 // Download many files.

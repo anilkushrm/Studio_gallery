@@ -40,7 +40,7 @@
   function shell(tab, body) {
     const t = (k, l) => `<a href="#${k}" class="${tab === k ? 'on' : ''}">${l}</a>`;
     $app.innerHTML = `<header class="nav"><a class="logo" href="#overview"><i></i>${esc(site.name)} · Admin</a><div class="sp"></div>
-      <a class="btn sm" href="index.html">Open website</a>
+      <a class="btn sm" href="index.php">Open website</a>
       <div class="userbox"><span class="avatar">${esc((me.name[0] || 'A').toUpperCase())}</span><button class="linkbtn" id="logout">Log out</button></div></header>
       <main class="wrap"><div class="admin-tabs">${t('overview', 'Overview')}${t('users', 'Users')}${t('plans', 'Plans & Pricing')}${t('payments', 'Payments')}${t('settings', 'Settings')}</div>${body}</main>`;
     document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = 'admin.html'; };
@@ -88,6 +88,7 @@
     if (!site.smug_connected) warn.push('Storage (SmugMug) is not connected — users cannot upload. <a href="#settings">Connect now →</a>');
     if (s.pending_payments > 0) warn.push(`<b>${n(s.pending_payments)} UPI payment${s.pending_payments > 1 ? 's' : ''} waiting for your approval.</b> <a href="#payments">Check &amp; approve →</a>`);
     if (site.pay_mode === 'manual' && !site.manual_ready) warn.push('Payment is in <b>Manual (UPI scanner)</b> mode but no UPI QR / UPI ID is added — users cannot pay. <a href="#settings">Add UPI scanner →</a>');
+    if (j.biz_missing && j.biz_missing.length) warn.push(`Contact and policy pages need your ${esc(j.biz_missing.join(', '))}. Razorpay asks for these. <a href="#settings">Add now →</a>`);
     if (site.pay_mode === 'razorpay' && !site.payments_ready) warn.push('Razorpay keys are not set — users cannot pay online. <a href="#settings">Add keys →</a>');
     shell('overview', `${warn.map((w) => `<div class="flash warn">${w}</div>`).join('')}
       <div class="stats">
@@ -102,7 +103,7 @@
       </div>
       ${j.expiring.length ? `<section class="panel"><h4>⚠️ Plans ending in the next 5 days</h4><div class="tbl-wrap"><table class="tbl"><tbody>
         ${j.expiring.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="sub2">${esc(x.email)}</div></td><td>${esc(x.plan_name || 'Plan')}</td><td>Ends ${SG.date(x.plan_expires_at)}</td>
-          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin\.html$/, '')}#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
+          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin\.html$/, '')}app.html#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
         </tbody></table></div></section>` : ''}
       <section class="panel"><h4>Storage</h4><p>${site.smug_connected ? `<span class="chip ok"><span class="dot"></span>SmugMug connected</span> as <b>${esc(j.smug_nick)}</b> · files go to the folder <b>Studio Gallery</b>` : '<span class="chip wait">Not connected</span>'}</p></section>`);
   }
@@ -336,10 +337,18 @@
         <div><label>Website name</label><input name="site_name" maxlength="60" value="${esc(s.site_name || 'Studio Gallery')}"></div>
         <div><label>Free trial for new users (days)</label><input name="trial_days" type="number" min="0" max="365" value="${esc(s.trial_days)}"><p class="hint">0 = no free trial, users must pay first</p></div>
       </div></section>
-      <section class="panel"><h4>Support contact <span class="muted" style="font-weight:400">(shown on “Forgot password?”)</span></h4><div class="form-grid">
+      <section class="panel"><h4>Support contact <span class="muted" style="font-weight:400">(shown on “Forgot password?”, Contact page and footer)</span></h4><div class="form-grid">
         <div><label>WhatsApp number</label><input name="support_whatsapp" value="${esc(s.support_whatsapp)}" placeholder="10-digit mobile"></div>
         <div><label>Phone</label><input name="support_phone" value="${esc(s.support_phone)}"></div>
-        <div class="full"><label>Email</label><input name="support_email" type="email" value="${esc(s.support_email)}"></div>
+        <div><label>Show phone number on website pages?</label><select name="show_phone"><option value="0">No, keep it hidden</option><option value="1"${s.show_phone === '1' ? ' selected' : ''}>Yes, show it</option></select><p class="hint">WhatsApp and email are always shown when filled.</p></div>
+        <div><label>Email</label><input name="support_email" type="email" value="${esc(s.support_email)}"></div>
+      </div></section>
+      <section class="panel"><h4>Business details <span class="muted" style="font-weight:400">(shown on Contact, policy pages and footer — Razorpay checks these)</span></h4><div class="form-grid">
+        <div><label>Business / legal name</label><input name="biz_name" maxlength="120" value="${esc(s.biz_name)}" placeholder="Same name as on your PAN / bank / Razorpay"></div>
+        <div><label>City for legal matters</label><input name="biz_city" maxlength="60" value="${esc(s.biz_city)}" placeholder="e.g. your city, state"></div>
+        <div class="full"><label>Full address with PIN code</label><textarea name="biz_address" rows="3" maxlength="300">${esc(s.biz_address)}</textarea></div>
+        <div><label>Refund request allowed within (days)</label><input name="refund_days" type="number" min="0" max="90" value="${esc(s.refund_days === '' ? 7 : s.refund_days)}"><p class="hint">Shown on the Refund page. 0 = only double or failed payments are refunded.</p></div>
+        <div class="full"><label>Google Search Console code</label><input name="google_verify" maxlength="300" value="${esc(s.google_verify)}" placeholder="Paste the HTML tag from Google"><p class="hint">Needed once, so Google can confirm this website is yours.</p></div>
       </div></section>
       <section class="panel"><h4>Storage — SmugMug</h4>
         <p style="margin-bottom:10px">${j.smug_connected ? `<span class="chip ok"><span class="dot"></span>Connected</span> as <b>${esc(j.smug_nick)}</b>` : '<span class="chip wait"><span class="dot"></span>Not connected</span>'}</p>

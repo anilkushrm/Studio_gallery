@@ -149,6 +149,24 @@ function db(): PDO {
     foreach (['ALTER TABLE media ADD COLUMN faces_done INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE galleries ADD COLUMN face_search INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN show_videos INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE media ADD COLUMN upload_key TEXT', 'ALTER TABLE payments ADD COLUMN utr TEXT', 'ALTER TABLE payments ADD COLUMN proof TEXT', 'ALTER TABLE payments ADD COLUMN reviewed_at INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE payments ADD COLUMN reject_reason TEXT', 'ALTER TABLE plans ADD COLUMN mrp_paise INTEGER NOT NULL DEFAULT 0', "ALTER TABLE plans ADD COLUMN offer_label TEXT NOT NULL DEFAULT ''"] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
+    // Studio branding on client galleries, chosen cover photo, enquiries sent from a gallery
+    foreach (["ALTER TABLE users ADD COLUMN studio_name TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_phone TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_insta TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_logo TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN enquiry_on INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN cover_media INTEGER NOT NULL DEFAULT 0'] as $sql) {
+        try { $pdo->exec($sql); } catch (Throwable $e) {}
+    }
+    $pdo->exec('CREATE TABLE IF NOT EXISTS enquiries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        gallery_title TEXT NOT NULL,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        event TEXT NOT NULL DEFAULT \'\',
+        event_date TEXT NOT NULL DEFAULT \'\',
+        message TEXT NOT NULL DEFAULT \'\',
+        sender TEXT NOT NULL,
+        seen INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    )');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS enquiries_user ON enquiries (user_id, created_at)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS faces (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
@@ -334,6 +352,8 @@ function require_plan(array $u): void {
 function public_user(array $u): array {
     return [
         'id' => (int)$u['id'], 'name' => $u['name'], 'email' => $u['email'], 'phone' => $u['phone'], 'role' => $u['role'],
+        'studio' => ['name' => $u['studio_name'], 'phone' => $u['studio_phone'], 'insta' => $u['studio_insta'], 'logo' => $u['studio_logo'] !== '' ? substr(md5($u['studio_logo']), 0, 8) : '', 'enquiry_on' => (int)$u['enquiry_on'] === 1],
+        'new_enquiries' => (int)db()->query('SELECT COUNT(*) FROM enquiries WHERE seen = 0 AND user_id = ' . (int)$u['id'])->fetchColumn(),
         'plan_active' => plan_active($u), 'plan_expires_at' => (int)$u['plan_expires_at'],
         'plan_name' => $u['plan_id'] ? (string)db()->query('SELECT name FROM plans WHERE id = ' . (int)$u['plan_id'])->fetchColumn() : '',
     ];

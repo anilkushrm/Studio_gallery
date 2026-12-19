@@ -7,7 +7,7 @@
   let faceIds = null;                       // Find my photos result (ids, best match first)
 
   const q = (m, what) => `api.php?r=${what}&id=${m.id}&t=${encodeURIComponent(token)}`;
-  const item = (m) => ({ ...m, view: q(m, 'view'), download: data.gallery.allow_download ? q(m, 'download') : '' });
+  const item = (m) => ({ ...m, thumb: q(m, 'thumb'), view: q(m, 'view'), download: data.gallery.allow_download ? q(m, 'download') : '' });
 
   async function load() {
     try { data = await api('share', { t: token }, { method: 'GET' }); render(); }
@@ -17,7 +17,9 @@
   function render() {
     const g = data.gallery, media = data.media;
     const sel = media.filter((m) => m.selected);
-    const cover = media.find((m) => !m.is_video);
+    const cover = media.find((m) => m.id === g.cover_media && !m.is_video) || media.find((m) => !m.is_video);
+    const st = data.studio, logo = st.logo ? `<img class="slogo" src="api.php?r=studio_logo&t=${encodeURIComponent(token)}" alt="${esc(g.owner)}">` : '';
+    const wa = SG.waLink(st.phone, `Hello ${g.owner}, I saw your work in the gallery "${g.title}".`);
     const folders = data.folders || [];
     if (folder !== null && !folders.some((f) => f.name === folder)) folder = null;
     let scope = media.filter((m) => folder === null || m.folder === folder);
@@ -27,14 +29,15 @@
     const fchip = (val, label, c) => `<a href="#" class="fchip ${val === folder ? 'on' : ''}" data-folder="${val === null ? '\u0000' : esc(val)}">${label} <i>${c}</i></a>`;
     document.title = g.title;
     $app.innerHTML = `
-      <div class="ccover">${cover ? `<img src="${q(cover, 'thumb')}" alt="">` : ''}<div class="sh"></div>
-        <div class="ctext"><p class="kicker">${esc(g.owner || data.site.name)} · YOUR PHOTOS</p><h1>${esc(g.title)}</h1>
+      <div class="ccover">${cover ? `<img src="${q(cover, 'thumb')}" alt=""><img src="${q(cover, 'view')}" alt="" onerror="this.remove()">` : ''}<div class="sh"></div>
+        <div class="ctext">${logo}<p class="kicker">${esc(g.owner || data.site.name)} · YOUR PHOTOS</p><h1>${esc(g.title)}</h1>
         <p>${g.locked ? 'Thank you! Your selection has been sent to the studio.' : 'Tap ♥ on the photos you want for print. Your selection is saved automatically.'}${g.allow_download ? ' You can also download your photos.' : ''}</p></div></div>
       <div class="cbar">
         <div class="count"><b>♥ <span id="cnt">${sel.length}</span></b> selected <span class="muted">of ${media.length}</span></div>
         <div class="seg small"><a href="#" class="${mine ? '' : 'on'}" data-f="all">All</a><a href="#" class="${mine ? 'on' : ''}" data-f="mine">Selected</a></div>
         ${g.face_search ? `<button class="btn sm face-btn" id="findMe">🤳 Find my photos</button>` : ''}
         <div class="sp"></div>
+        ${shown.some((m) => !m.is_video) ? '<button class="btn sm" id="play">▶ <span class="hide-sm">Slideshow</span></button>' : ''}
         ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? "this folder" : "all"}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button><button class="btn sm mobile-only" id="dlMenu">⬇ Download</button>` : ''}
         ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit<span class="hide-sm"> selection</span> →</button>'}
       </div>
@@ -47,7 +50,12 @@
           ${m.is_video ? '<span class="vbadge">▶ VIDEO</span>' : ''}
           ${g.allow_download ? `<a class="dl" href="${q(m, 'download')}" title="Download">⬇</a>` : ''}
           <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" ${g.locked ? 'disabled' : ''} aria-label="Select for print">♥</button></div>`).join('')
-        : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>`;
+        : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>
+      ${logo || wa || st.insta || st.enquiry ? `<footer class="cfoot">${logo}<div><b>${esc(g.owner)}</b><span>Photography and video</span></div><div class="sp"></div>
+        ${wa ? `<a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${st.insta ? `<a class="btn" href="https://instagram.com/${esc(st.insta)}" target="_blank" rel="noopener">Instagram</a>` : ''}
+        ${st.enquiry ? '<button class="btn pri" id="enq">Book this studio</button>' : ''}</footer>` : ''}`;
+    document.getElementById('play')?.addEventListener('click', () => SG.slideshow(shown.map(item), g.title));
+    document.getElementById('enq')?.addEventListener('click', enquire);
 
     document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); mine = a.dataset.f === 'mine'; render(); }));
     const fm = document.getElementById('findMe'), fa = document.getElementById('findAgain'), fc = document.getElementById('faceClear');
@@ -123,6 +131,22 @@
     };
     d.querySelector('#selfieCam').onchange = (e) => go(e.target);
     d.querySelector('#selfieFile').onchange = (e) => go(e.target);
+  }
+
+  function enquire() {
+    SG.modal(`<form><h3>Book ${esc(data.gallery.owner)}</h3><p class="sub">Your details go only to this studio. They will contact you.</p>
+      <label>Your name</label><input name="name" required maxlength="80" autocomplete="name">
+      <label>Mobile number</label><input name="phone" type="tel" required maxlength="20" autocomplete="tel">
+      <div class="form-grid"><div><label>Function</label><input name="event" maxlength="60" placeholder="Wedding, birthday…"></div><div><label>Date (if decided)</label><input name="event_date" type="date"></div></div>
+      <label>Message (optional)</label><textarea name="message" maxlength="500" rows="3" placeholder="City, number of days…"></textarea>
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Send enquiry</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try { await SG.busy(f.querySelector('.pri'), () => api('share_enquiry', { t: token, ...SG.formData(f) })); d.close(); toast('Enquiry sent to the studio'); }
+        catch (err) { toast(err.message, true); }
+      });
+    });
   }
 
   async function toggle(m) {

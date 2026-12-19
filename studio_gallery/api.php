@@ -1,6 +1,6 @@
 <?php
 /**
- * Studio Gallery – JSON API used by index.html (users), share.html (clients) and admin.html (admin).
+ * Studio Gallery – JSON API used by app.html (users), share.html (clients) and admin.html (admin).
  * Route: api.php?r=<route>
  */
 define('SG', 1);
@@ -137,12 +137,93 @@ function route_update_profile(): void {
     out(['message' => 'Profile saved.']);
 }
 
+// ----------------------------------------------------------------- studio branding + enquiries
+
+/** Name, logo and contacts a client sees on the studio's galleries. */
+function route_studio_save(): void {
+    $u = require_user();
+    $phone = preg_replace('/[^0-9+]/', '', str_in('studio_phone', 20));
+    $digits = strlen(preg_replace('/\D/', '', $phone));
+    if ($phone !== '' && ($digits < 10 || $digits > 15)) fail('Please enter a full WhatsApp number (10 digits).');
+    $insta = preg_replace('#^(https?://)?(www\.)?instagram\.com/|^@#i', '', str_in('studio_insta', 120));
+    $insta = preg_replace('#[/?].*$#', '', $insta);
+    if ($insta !== '' && !preg_match('/^[A-Za-z0-9._]{1,30}$/', $insta)) fail('Please check the Instagram name.');
+    $logo = save_image_upload('logo', 'studio_logos', 'u' . $u['id'], 2 * 1048576);
+    $old = (string)$u['studio_logo'];
+    $keep = $logo !== '' ? $logo : (int_in('remove_logo') ? '' : $old);
+    db()->prepare('UPDATE users SET studio_name = ?, studio_phone = ?, studio_insta = ?, studio_logo = ?, enquiry_on = ? WHERE id = ?')
+        ->execute([str_in('studio_name', 60), $phone, $insta, $keep, int_in('enquiry_on') ? 1 : 0, $u['id']]);
+    if ($old !== '' && $old !== $keep) @unlink(sg_data_dir() . '/' . $old);
+    out(['message' => 'Studio details saved.']);
+}
+
+/** Logo: the studio itself, or a client with a working gallery link. */
+function route_studio_logo(): void {
+    if (($_GET['t'] ?? '') !== '') {
+        $g = gallery_by_token();
+        $st = db()->prepare('SELECT studio_logo FROM users WHERE id = ?');
+        $st->execute([$g['user_id']]);
+        $logo = (string)$st->fetchColumn();
+    } else $logo = (string)require_user()['studio_logo'];
+    session_write_close();
+    send_private_image($logo === '' ? '' : sg_data_dir() . '/' . $logo);
+}
+
+function route_gallery_cover(): void {
+    $u = require_user();
+    $g = own_gallery($u, int_in('id'));
+    $st = db()->prepare('SELECT id FROM media WHERE id = ? AND gallery_id = ? AND is_video = 0');
+    $st->execute([int_in('mid'), $g['id']]);
+    $mid = (int)$st->fetchColumn();
+    if (!$mid) fail('Please choose a photo from this gallery.');
+    db()->prepare('UPDATE galleries SET cover_media = ? WHERE id = ?')->execute([$mid, $g['id']]);
+    out();
+}
+
+function route_enquiries(): void {
+    $u = require_user();
+    $st = db()->prepare('SELECT id, gallery_title, name, phone, event, event_date, message, seen, created_at FROM enquiries WHERE user_id = ? ORDER BY id DESC LIMIT 500');
+    $st->execute([$u['id']]);
+    $rows = $st->fetchAll();
+    db()->prepare('UPDATE enquiries SET seen = 1 WHERE user_id = ?')->execute([$u['id']]);
+    out(['enquiries' => $rows]);
+}
+
+function route_enquiry_delete(): void {
+    $u = require_user();
+    db()->prepare('DELETE FROM enquiries WHERE id = ? AND user_id = ?')->execute([int_in('id'), $u['id']]);
+    out();
+}
+
+/** Client or guest: "book this studio" form inside a gallery. Limited so nobody can flood a studio. */
+function route_share_enquiry(): void {
+    $g = gallery_by_token();
+    $on = db()->prepare('SELECT enquiry_on FROM users WHERE id = ?');
+    $on->execute([$g['user_id']]);
+    if ((int)$on->fetchColumn() !== 1) fail('This studio is not taking enquiries here.', 403);
+    $name = str_in('name', 80);
+    $phone = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
+    $digits = strlen(preg_replace('/\D/', '', $phone));
+    if ($name === '') fail('Please enter your name.');
+    if ($digits < 10 || $digits > 15) fail('Please enter a full mobile number.');
+    $date = str_in('event_date', 10);
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $date = '';
+    $sender = substr(hash('sha256', client_ip() . '|' . $g['user_id']), 0, 20);
+    $c = db()->prepare('SELECT SUM(CASE WHEN sender = ? AND created_at > ? THEN 1 ELSE 0 END) AS mine, COUNT(*) AS day FROM enquiries WHERE user_id = ? AND created_at > ?');
+    $c->execute([$sender, time() - 3600, $g['user_id'], time() - 86400]);
+    $n = $c->fetch();
+    if ((int)$n['mine'] >= 5 || (int)$n['day'] >= 200) fail('Too many enquiries just now. Please try again later.', 429);
+    db()->prepare('INSERT INTO enquiries (user_id, gallery_title, name, phone, event, event_date, message, sender, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$g['user_id'], $g['title'], $name, $phone, str_in('event', 60), $date, str_in('message', 500), $sender, time()]);
+    out();
+}
+
 const GALLERY_STATS = "SELECT g.*,
     (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id) AS media_count,
     (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id AND m.is_video = 0) AS photo_count,
     (SELECT COUNT(*) FROM media m WHERE m.gallery_id = g.id AND m.is_video = 1) AS video_count,
     (SELECT COUNT(*) FROM selections s WHERE s.gallery_id = g.id) AS sel_count,
-    (SELECT id FROM media m WHERE m.gallery_id = g.id AND m.is_video = 0 ORDER BY id LIMIT 1) AS cover_id
+    (SELECT id FROM media m WHERE m.gallery_id = g.id AND m.is_video = 0 ORDER BY m.id = g.cover_media DESC, id LIMIT 1) AS cover_id
     FROM galleries g WHERE g.user_id = ? ORDER BY g.id DESC";
 
 function gallery_row(array $g): array {
@@ -195,7 +276,7 @@ function route_gallery(): void {
             'folder' => (string)$m['folder'], 'state' => $state, 'error' => $error];
     }, $st->fetchAll());
     out([
-        'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1, 'face_search' => (int)$g['face_search'] === 1, 'show_videos' => (int)$g['show_videos'] === 1],
+        'gallery' => ['id' => (int)$g['id'], 'title' => $g['title'], 'submitted_at' => (int)$g['submitted_at'], 'client_name' => $g['client_name'], 'client_note' => $g['client_note'], 'allow_download' => (int)$g['allow_download'] === 1, 'face_search' => (int)$g['face_search'] === 1, 'show_videos' => (int)$g['show_videos'] === 1, 'cover_media' => (int)$g['cover_media']],
         'media' => $media,
         'folders' => gallery_folders((int)$g['id']),
         'faces' => face_stats((int)$g['id']),
@@ -772,15 +853,17 @@ function owner_service_on(int $ownerId): bool {
 
 function route_share(): void {
     $g = gallery_by_token();
-    $owner = db()->prepare('SELECT name FROM users WHERE id = ?');
+    $owner = db()->prepare('SELECT name, studio_name, studio_phone, studio_insta, studio_logo, enquiry_on FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
+    $o = $owner->fetch();
     $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, m.size, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
     $st->execute([$g['id']]);
     out([
-        'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1,
+        'gallery' => ['title' => $g['title'], 'owner' => $o['studio_name'] ?: $o['name'], 'cover_media' => (int)$g['cover_media'], 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1,
             'face_search' => (int)$g['face_search'] === 1 && face_stats((int)$g['id'])['faces'] > 0],
         'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder'], 'size' => (int)$m['size']], $st->fetchAll()),
         'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
+        'studio' => ['phone' => $o['studio_phone'], 'insta' => $o['studio_insta'], 'logo' => $o['studio_logo'] !== '', 'enquiry' => (int)$o['enquiry_on'] === 1],
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
     ]);
 }
@@ -1003,7 +1086,8 @@ function route_admin_stats(): void {
         'galleries' => $q('SELECT COUNT(*) FROM galleries'),
         'files' => $q('SELECT COUNT(*) FROM media'),
         'bytes' => $q('SELECT COALESCE(SUM(size), 0) FROM media'),
-    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick'), 'expiring' => expiring_users()]);
+    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick'), 'expiring' => expiring_users(),
+        'biz_missing' => array_values(array_filter(array_map(fn($k, $t) => setting($k) === '' ? $t : '', ['biz_name', 'biz_address', 'support_email'], ['business name', 'address', 'email'])))]);
 }
 
 /** Users whose plan ends within 5 days (so the admin can remind them). */
@@ -1092,9 +1176,11 @@ function route_admin_user_action(): void {
             $pdo = db();
             $pdo->beginTransaction();
             $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
-            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0 WHERE id = ?")
+            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0, studio_name = '', studio_phone = '', studio_insta = '', studio_logo = '' WHERE id = ?")
                 ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
+            $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
             $pdo->commit();
+            if ((string)$u['studio_logo'] !== '') @unlink(sg_data_dir() . '/' . $u['studio_logo']);
             out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
         case 'edit':
             $email = strtolower(str_in('email', 120));
@@ -1135,7 +1221,7 @@ function route_admin_payments(): void {
     out(['payments' => $rows]);
 }
 
-const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name'];
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify'];
 const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret'];
 
 function route_admin_settings(): void {
@@ -1156,6 +1242,8 @@ function route_admin_settings_save(): void {
     foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
     foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
     if (array_key_exists('pay_mode', $in) && !in_array(setting('pay_mode'), ['manual', 'razorpay'], true)) set_setting('pay_mode', 'manual');
+    // Google code: accept the whole <meta> tag or just the code
+    if (array_key_exists('google_verify', $in)) { $gv = (string)$in['google_verify']; if (preg_match('/content=["\']([^"\']+)/', $gv, $m)) $gv = $m[1]; set_setting('google_verify', preg_replace('/[^A-Za-z0-9_-]/', '', $gv)); }
     // The SmugMug login belongs to one API key: if the key or secret really changed, connect again.
     if ($before !== [setting('smug_api_key'), setting('smug_api_secret')]) smug_disconnect();
     // Read back what is stored, so the admin page can show exactly what was saved
@@ -1221,7 +1309,7 @@ try {
     if ($r === 'rz_webhook') route_rz_webhook();
 
     start_session();
-    $publicPost = ['share_toggle', 'share_submit', 'share_face'];                 // client page (share token is the key)
+    $publicPost = ['share_toggle', 'share_submit', 'share_face', 'share_enquiry'];                 // client page (share token is the key)
     if ($method === 'POST' && !in_array($r, $publicPost, true)) check_csrf();
 
     $fn = 'route_' . $r;

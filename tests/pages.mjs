@@ -1,0 +1,37 @@
+// Public pages: load, links work, business details and prices appear, nothing unsafe is printed.
+import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
+const B = 'http://127.0.0.1:3300', DATA = process.argv[2];
+let pass = 0, failN = 0; const ck = (n, ok, x = '') => { ok ? pass++ : failN++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${ok ? '' : '  ' + x}`); };
+const get = async (p) => { const r = await fetch(B + '/' + p); return { s: r.status, t: await r.text(), h: r.headers }; };
+const pages = ['index.php', 'pricing.php', 'about.php', 'contact.php', 'terms.php', 'privacy.php', 'refund.php', 'shipping.php'];
+for (const p of pages) { const r = await get(p); ck(p + ' loads', r.s === 200 && r.t.includes('</html>') && !/Warning|Fatal|Notice/.test(r.t), r.s + r.t.slice(-200)); ck(p + ' sets no cookie', !r.h.get('set-cookie')); }
+const links = new Set(); for (const p of pages) for (const m of (await get(p)).t.matchAll(/(?:href|src)="([^"#:]+?)(?:[?#][^"]*)?"/g)) links.add(m[1]);
+for (const l of links) ck('link ' + l, (await get(l)).s === 200);
+const db = (q) => execFileSync('sqlite3', [DATA + '/app.sqlite', q]);
+db("INSERT OR REPLACE INTO settings(k,v) VALUES('biz_name','Test <b>Studio</b>'),('biz_address','Line 1\nCity 800001'),('support_phone','9000000000'),('support_email','a@b.co'),('support_whatsapp','09111111111'),('refund_days','3')");
+db('UPDATE plans SET price_paise=12345600, mrp_paise=24999900 WHERE days=365');
+let r = await get('contact.php'); ck('contact shows details, escaped', r.t.includes('City 800001') && r.t.includes('Test &lt;b&gt;Studio') && !r.t.includes('<b>Studio</b>') && r.t.includes('wa.me/919111111111'));
+for (const p of pages) ck(p + ' does not show the phone number', !(await get(p)).t.includes('9000000000'));
+db("INSERT OR REPLACE INTO settings(k,v) VALUES('show_phone','1')"); ck('phone shows when admin switches it on', (await get('contact.php')).t.includes('9000000000'));
+r = await get('refund.php'); ck('refund days from admin', r.t.includes('within 3 days'));
+r = await get('pricing.php'); ck('price from admin, Indian format', r.t.includes('₹1,23,456') && r.t.includes('₹2,49,999') && r.t.includes('51% off'), (r.t.match(/₹[\d,]+/g) || []).join(' '));
+r = await get('lib/site.php'); ck('lib file direct access', !r.t.includes('<html'));
+// header buttons follow the real login state
+const me = await fetch(B + '/api.php?r=me'); const ck1 = me.headers.getSetCookie()[0].split(';')[0]; const csrf = (await me.json()).csrf;
+const home = async (c) => (await fetch(B + '/index.php', { headers: { Cookie: c } })).text();
+ck('visitor with a session sees Log in', (await home(ck1)).includes('>Log in<'));
+const rg = await fetch(B + '/api.php?r=register', { method: 'POST', headers: { Cookie: ck1, 'X-CSRF': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Page Test', email: 'p@x.com', phone: '9000000009', password: 'pass1234' }) });
+const ck2 = (rg.headers.getSetCookie().pop() || ck1).split(';')[0];
+ck('logged-in user sees My galleries', (await rg.json()).ok && (await home(ck2)).includes('>My galleries<'));
+// SEO
+const titles = new Set(), descs = new Set();
+for (const p of pages) { const { t } = await get(p); const c = t.match(/rel="canonical" href="([^"]+)"/)?.[1]; ck(p + ' canonical', c === B + '/' + (p === 'index.php' ? '' : p), c); ck(p + ' one h1', (t.match(/<h1/g) || []).length === 1);
+  const ti = t.match(/<title>([^<]+)/)[1], de = t.match(/name="description" content="([^"]+)"/)[1]; ck(p + ' title and description', ti.length <= 70 && de.length >= 50 && de.length <= 165, ti.length + '/' + de.length); titles.add(ti); descs.add(de); ck(p + ' can be indexed', !t.includes('noindex')); }
+ck('titles and descriptions unique', titles.size === 8 && descs.size === 8);
+r = await get('robots.txt'); ck('robots allows', r.s === 200 && /Allow: \/\n/.test(r.t) && !/Disallow: \/\s*\n/.test(r.t));
+r = await get('sitemap.php'); const locs = [...r.t.matchAll(/<loc>([^<]+)/g)].map((m) => m[1]); ck('sitemap has 8 pages', locs.length === 8); for (const l of locs) ck('sitemap ' + l, (await fetch(l)).status === 200);
+const ld = JSON.parse((await get('index.php')).t.match(/ld\+json">(.*?)<\/script>/s)[1]); ck('structured data prices', ld['@graph'][2].offers.some((o) => o.price === '123456.00'));
+ck('share image', (await get('assets/img/share.jpg')).s === 200); r = await get('404.php'); ck('404 page', r.s === 404 && r.t.includes('noindex'));
+for (const p of ['share.html', 'admin.html', 'app.html']) ck(p + ' stays out of search', (await get(p)).t.includes('noindex'));
+
+console.log(`\n${pass} passed, ${failN} failed`);

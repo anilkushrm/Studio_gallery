@@ -6,3 +6,4 @@ studio_gallery/data/
 dist/
 .DS_Store
 tests/.work/
+tests/.preview/

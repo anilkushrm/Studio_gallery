@@ -1,0 +1,6 @@
+# All public pages may be crawled. Client galleries and the admin panel carry a "noindex" tag, so they stay out of search.
+User-agent: *
+Allow: /
+Disallow: /api.php
+
+Sitemap: https://studiogallery.aiphotoflow.in/sitemap.php
