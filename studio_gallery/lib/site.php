@@ -4,7 +4,7 @@ define('SG', 1);
 require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 
-const SITE_V = '202612192101';
+const SITE_V = '202612192123';
 const POLICY_DATE = '19 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -62,6 +62,8 @@ function site_schema(): string {
 }
 
 function page_head(string $title, string $desc, string $here = ''): void {
+    require_once __DIR__ . '/studio_site.php';
+    if (site_for_host()) { header('Location: /', true, 302); exit; }   // a photographer's domain has only their own page
     ensure_htaccess();
     // Links are written as "pricing"; on a server without clean addresses they get their file name back
     if (!clean_urls()) ob_start(fn($html) => preg_replace_callback('/(href="|location\.replace\(\')(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)(?=["#\'])/', fn($m) => $m[1] . page_link($m[2]), $html));

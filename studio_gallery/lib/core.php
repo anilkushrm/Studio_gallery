@@ -169,6 +169,44 @@ function db(): PDO {
         seen INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
     )');
+    // Photographers' own websites
+    $pdo->exec("CREATE TABLE IF NOT EXISTS sites (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        slug TEXT NOT NULL UNIQUE,
+        design TEXT NOT NULL DEFAULT 'classic',
+        color TEXT NOT NULL DEFAULT '#173f36',
+        headline TEXT NOT NULL DEFAULT '',
+        tagline TEXT NOT NULL DEFAULT '',
+        city TEXT NOT NULL DEFAULT '',
+        about TEXT NOT NULL DEFAULT '',
+        services TEXT NOT NULL DEFAULT '[]',
+        show_phone INTEGER NOT NULL DEFAULT 1,
+        show_email INTEGER NOT NULL DEFAULT 0,
+        permission INTEGER NOT NULL DEFAULT 0,
+        cover INTEGER NOT NULL DEFAULT 0,
+        live INTEGER NOT NULL DEFAULT 0,
+        blocked INTEGER NOT NULL DEFAULT 0,
+        domain TEXT NOT NULL DEFAULT '',
+        domain_status TEXT NOT NULL DEFAULT '',
+        domain_dns INTEGER NOT NULL DEFAULT 0,
+        domain_ssl INTEGER NOT NULL DEFAULT 0,
+        domain_note TEXT NOT NULL DEFAULT '',
+        domain_checked INTEGER NOT NULL DEFAULT 0,
+        launched_at INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+    )");
+    $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS sites_domain ON sites (domain) WHERE domain != ''");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS site_photos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        file TEXT NOT NULL,
+        thumb TEXT NOT NULL DEFAULT '',
+        cat TEXT NOT NULL DEFAULT '',
+        w INTEGER NOT NULL,
+        h INTEGER NOT NULL,
+        sort INTEGER NOT NULL DEFAULT 0
+    )");
+    $pdo->exec('CREATE INDEX IF NOT EXISTS site_photos_user ON site_photos (user_id, sort)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS enquiries_user ON enquiries (user_id, created_at)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS faces (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,8 +326,8 @@ function ensure_htaccess(): void {
 }
 
 /** Website address including the folder, e.g. https://gallery.example.com or https://example.com/gallery */
-function base_url(): string {
-    $override = setting('base_url');
+function base_url(bool $thisHost = false): string {   // true: the address the visitor really used, e.g. a photographer's own domain
+    $override = $thisHost ? '' : setting('base_url');
     if ($override !== '') return rtrim($override, '/');
     $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
     return (is_https() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
@@ -377,6 +415,18 @@ function require_admin(): array {
 
 function plan_active(array $u): bool {
     return $u['role'] === 'admin' || (int)$u['plan_expires_at'] > time();
+}
+
+/** Plan over = service stops (client links pause). Nothing is deleted: the owner can still log in, see and download. */
+function owner_service_on(int $ownerId): bool {
+    static $cache = [];
+    if (!isset($cache[$ownerId])) {
+        $st = db()->prepare('SELECT role, status, plan_expires_at FROM users WHERE id = ?');
+        $st->execute([$ownerId]);
+        $o = $st->fetch();
+        $cache[$ownerId] = $o && $o['status'] === 'active' && ($o['role'] === 'admin' || (int)$o['plan_expires_at'] > time());
+    }
+    return $cache[$ownerId];
 }
 
 function require_plan(array $u): void {

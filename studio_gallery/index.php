@@ -1,5 +1,7 @@
 <?php
 require __DIR__ . '/lib/site.php';
+require __DIR__ . '/lib/studio_site.php';
+if (site_for_host()) { require __DIR__ . '/studio.php'; exit; }   // a photographer's own domain
 $trial = (int)setting('trial_days', '0');
 page_head('Wedding photo and video gallery for studios | ' . site_name(), 'Store unlimited wedding photos and videos, share one private link and get your client’s album selection. Selfie photo search, QR codes and original downloads.', 'home');
 ?>

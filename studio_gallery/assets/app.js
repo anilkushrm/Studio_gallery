@@ -26,6 +26,7 @@
       else if (page === 'g') await renderGallery(Number(arg));
       else if (page === 'selections') await renderSelections();
       else if (page === 'enquiries') await renderEnquiries();
+      else if (page === 'website') await SG.websitePage({ $app, nav, bindNav, user: state.user });
       else if (page === 'plan') await renderPlan();
       else if (page === 'account') await renderAccount();
       else go('#/dashboard');
@@ -45,7 +46,7 @@
       : '<a href="#/plan" class="chip wait hide-sm"><span class="dot"></span>No active plan · Buy now</a>';
     SG.footer(state.site, true);
     return SG.header({ site: state.site.name, home: './', user: u, chip: planChip,
-      links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/plan', 'Plan', active === 'p']],
+      links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/website', 'My website', active === 'w'], ['#/plan', 'Plan', active === 'p']],
       menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin', 'Admin panel']] : []), ['./', 'Open website']],
     }) + (active === 'p' ? '' : expiryBanner());
   }
@@ -657,7 +658,7 @@
   async function renderEnquiries() {
     const list = (await api('enquiries')).enquiries;
     state.user.new_enquiries = 0;
-    $app.innerHTML = nav('e') + `<main class="wrap"><div class="top"><div><h1>Enquiries</h1><p class="sub">People who saw your work in a gallery and want to book you.</p></div></div>
+    $app.innerHTML = nav('e') + `<main class="wrap"><div class="top"><div><h1>Enquiries</h1><p class="sub">People who saw your gallery or website and want to book you.</p></div></div>
       ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Function</th><th>Message</th><th>Seen in</th><th></th></tr></thead><tbody>
       ${list.map((q) => `<tr><td><b>${esc(q.name)}</b>${+q.seen ? '' : ' <span class="chip sel">New</span>'}<div class="sub2">${esc(q.phone)}</div></td>
         <td>${esc(q.event || '—')}${q.event_date ? `<div class="sub2">${SG.date(Date.parse(q.event_date) / 1000)}</div>` : ''}</td><td>${esc(q.message || '—')}</td>

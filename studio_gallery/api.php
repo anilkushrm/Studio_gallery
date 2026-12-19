@@ -7,6 +7,8 @@ define('SG', 1);
 require __DIR__ . '/lib/core.php';
 require __DIR__ . '/lib/smugmug.php';
 require __DIR__ . '/lib/razorpay.php';
+require __DIR__ . '/lib/studio_site.php';
+require __DIR__ . '/lib/site_api.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
@@ -207,6 +209,10 @@ function route_share_enquiry(): void {
     $on = db()->prepare('SELECT enquiry_on FROM users WHERE id = ?');
     $on->execute([$g['user_id']]);
     if ((int)$on->fetchColumn() !== 1) fail('This studio is not taking enquiries here.', 403);
+    save_enquiry((int)$g['user_id'], $g['title']);
+}
+
+function save_enquiry(int $uid, string $from): void {
     $name = str_in('name', 80);
     $phone = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
     $digits = strlen(preg_replace('/\D/', '', $phone));
@@ -214,13 +220,13 @@ function route_share_enquiry(): void {
     if ($digits < 10 || $digits > 15) fail('Please enter a full mobile number.');
     $date = str_in('event_date', 10);
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $date = '';
-    $sender = substr(hash('sha256', client_ip() . '|' . $g['user_id']), 0, 20);
+    $sender = substr(hash('sha256', client_ip() . '|' . $uid), 0, 20);
     $c = db()->prepare('SELECT SUM(CASE WHEN sender = ? AND created_at > ? THEN 1 ELSE 0 END) AS mine, COUNT(*) AS day FROM enquiries WHERE user_id = ? AND created_at > ?');
-    $c->execute([$sender, time() - 3600, $g['user_id'], time() - 86400]);
+    $c->execute([$sender, time() - 3600, $uid, time() - 86400]);
     $n = $c->fetch();
     if ((int)$n['mine'] >= 5 || (int)$n['day'] >= 200) fail('Too many enquiries just now. Please try again later.', 429);
     db()->prepare('INSERT INTO enquiries (user_id, gallery_title, name, phone, event, event_date, message, sender, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        ->execute([$g['user_id'], $g['title'], $name, $phone, str_in('event', 60), $date, str_in('message', 500), $sender, time()]);
+        ->execute([$uid, $from, $name, $phone, str_in('event', 60), $date, str_in('message', 500), $sender, time()]);
     out();
 }
 
@@ -853,18 +859,6 @@ function gallery_by_token(): array {
     return $g;
 }
 
-/** Plan over = service stops (client links pause). Nothing is deleted: the owner can still log in, see and download. */
-function owner_service_on(int $ownerId): bool {
-    static $cache = [];
-    if (!isset($cache[$ownerId])) {
-        $st = db()->prepare('SELECT role, status, plan_expires_at FROM users WHERE id = ?');
-        $st->execute([$ownerId]);
-        $o = $st->fetch();
-        $cache[$ownerId] = $o && $o['status'] === 'active' && ($o['role'] === 'admin' || (int)$o['plan_expires_at'] > time());
-    }
-    return $cache[$ownerId];
-}
-
 function route_share(): void {
     $g = gallery_by_token();
     $owner = db()->prepare('SELECT name, email, phone, studio_name, studio_phone, studio_insta, studio_logo, studio_poster, enquiry_on, show_email, show_phone FROM users WHERE id = ?');
@@ -1195,6 +1189,7 @@ function route_admin_user_action(): void {
                 ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
             $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
             $pdo->commit();
+            site_wipe($id);
             foreach (['studio_logo', 'studio_poster'] as $c) if ((string)$u[$c] !== '') @unlink(sg_data_dir() . '/' . $u[$c]);
             out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
         case 'edit':
@@ -1323,8 +1318,11 @@ try {
     // Razorpay webhook: no session, verified by its own signature
     if ($r === 'rz_webhook') route_rz_webhook();
 
+    // On a photographer's own domain only the enquiry form works; accounts and galleries stay on our address
+    if ($r !== 'site_enquiry' && site_for_host()) fail('Please open this on our main website.', 404);
+
     start_session();
-    $publicPost = ['share_toggle', 'share_submit', 'share_face', 'share_enquiry'];                 // client page (share token is the key)
+    $publicPost = ['share_toggle', 'share_submit', 'share_face', 'share_enquiry', 'site_enquiry'];                 // client page (share token is the key)
     if ($method === 'POST' && !in_array($r, $publicPost, true)) check_csrf();
 
     $fn = 'route_' . $r;

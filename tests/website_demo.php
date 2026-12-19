@@ -1,0 +1,9 @@
+<?php // Sample website of the demo studio: php tests/website_demo.php   (after preview.sh and demo.sh)
+$w = __DIR__ . '/.preview/php'; $d = new PDO("sqlite:$w/studio_gallery_data/app.sqlite"); @mkdir("$w/studio_gallery_data/site_photos"); $n = time();
+$u = $d->query("SELECT id FROM users WHERE email='demo@studio.com'")->fetchColumn(); $d->exec("UPDATE users SET studio_name='Verma Films', studio_logo='' WHERE id=$u");
+$sv = json_encode([['n' => 'Wedding photography', 'd' => 'Full day, two photographers, edited photos in an online gallery', 'p' => '45000'], ['n' => 'Wedding film', 'd' => 'Cinematic film, highlight video and drone shots', 'p' => '60000'], ['n' => 'Pre-wedding shoot', 'd' => 'One day, two locations, 40 edited photos', 'p' => '']]);
+$d->prepare("INSERT INTO sites (user_id,slug,headline,tagline,city,about,services,permission,live,launched_at,updated_at) VALUES (?,?,?,?,?,?,?,1,1,?,?)")->execute([$u, 'verma-films', 'Wedding stories from Patna', 'Photography and films by Rohit Verma', 'Patna', "I am Rohit Verma, a wedding photographer in Patna. My team covers the whole wedding, from haldi to vidaai, and shares every photo with your family in a private online gallery.\n\nWe travel across Bihar and Jharkhand.", $sv, $n, $n]);
+foreach (['couple' => 'Pre-wedding', 'wed1' => 'Wedding', 'mehndi2' => 'Wedding', 'haldi2' => 'Haldi', 'mehndi1' => 'Mehndi', 'mehndi3' => 'Wedding', 'baraat1' => 'Baraat', 'haldi1' => 'Haldi', 'wed3' => 'Wedding', 'baraat3' => 'Baraat', 'palace' => 'Pre-wedding', 'wed2' => 'Wedding'] as $f => $c) {
+    $src = __DIR__ . "/../studio_gallery/assets/img/$f.webp"; copy($src, "$w/studio_gallery_data/site_photos/demo_$f.webp"); [$x, $y] = getimagesize($src);
+    $d->prepare('INSERT INTO site_photos (user_id,file,cat,w,h,sort) VALUES (?,?,?,?,?,(SELECT COUNT(*) FROM site_photos))')->execute([$u, "site_photos/demo_$f.webp", $c, $x, $y]);
+}

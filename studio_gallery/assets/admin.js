@@ -29,6 +29,7 @@
       if (tab === 'users') await renderUsers();
       else if (tab === 'plans') await renderPlans();
       else if (tab === 'payments') await renderPayments();
+      else if (tab === 'websites') await renderSites();
       else if (tab === 'settings') await renderSettings();
       else await renderOverview();
     } catch (e) {
@@ -41,7 +42,7 @@
     SG.footer(site, true);
     const t = (k, l) => ['#' + k, l, tab === k];
     $app.innerHTML = SG.header({ site: site.name, home: './', user: me, chip: '<span class="chip gray hide-sm">Admin</span>',
-      links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('settings', 'Settings')],
+      links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('websites', 'Websites'), t('settings', 'Settings')],
       menu: [['app#/dashboard', 'My galleries'], ['./', 'Open website']] }) + `<main class="wrap">${body}</main>`;
     document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = location.pathname; };
   }
@@ -106,6 +107,41 @@
           <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin(?=(\.html)?$)/, 'app')}#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
         </tbody></table></div></section>` : ''}
       <section class="panel"><h4>Storage</h4><p>${site.smug_connected ? `<span class="chip ok"><span class="dot"></span>SmugMug connected</span> as <b>${esc(j.smug_nick)}</b> · files go to the folder <b>Studio Gallery</b>` : '<span class="chip wait">Not connected</span>'}</p></section>`);
+  }
+
+  // ------------------------------------------------------------------ photographers' websites and domains
+  async function renderSites() {
+    const j = await api('admin_sites'), L = j.sites, D = L.filter((s) => s.domain.name);
+    const short = (u) => esc(u.replace(/^https?:\/\/|\/$/g, ''));
+    const status = (s) => s.blocked ? '<span class="chip sel">Stopped by you</span>' : s.public ? '<span class="chip ok">Live</span>' : s.live ? '<span class="chip wait">Paused, no plan</span>' : '<span class="chip gray">Not launched</span>';
+    const yes = (on, checked) => on ? '<span class="chip ok">✓ Correct</span>' : checked ? '<span class="chip sel">✗ Not yet</span>' : '<span class="chip gray">Not checked</span>';
+    const dst = { live: '<span class="chip ok">Live</span>', off: '<span class="chip gray">Turned off</span>' };
+    shell('websites', `<div class="top"><div><h1>Websites</h1><p class="sub">${n(L.filter((s) => s.public).length)} live, ${n(L.length)} in total</p></div></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Studio</th><th>Address</th><th>Status</th><th>First launch</th><th></th></tr></thead><tbody>
+      ${L.map((s) => `<tr><td><b>${esc(s.title)}</b><div class="sub2">${esc(s.email)}</div></td><td><a href="${esc(s.path_url)}" target="_blank" rel="noopener">/s/${esc(s.slug)}</a></td><td>${status(s)}</td><td>${SG.date(s.launched_at)}</td>
+        <td class="r">${s.domain.name ? '' : `<button class="btn sm" data-a="domain" data-id="${s.id}">Add domain</button> `}<button class="btn sm ${s.blocked ? '' : 'danger-outline'}" data-a="${s.blocked ? 'unblock' : 'block'}" data-id="${s.id}">${s.blocked ? 'Allow again' : 'Stop'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">No studio has opened My website yet.</td></tr>'}
+      </tbody></table></div>
+      <div class="top" style="margin-top:34px"><div><h1>Domains</h1><p class="sub">Connect a photographer’s own domain to their website.</p></div></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Studio</th><th>Domain</th><th>DNS</th><th>SSL</th><th>Status</th><th></th></tr></thead><tbody>
+      ${D.map((s) => { const d = s.domain, b = (a, l, c = '') => `<button class="btn sm ${c}" data-a="${a}" data-id="${s.id}">${l}</button>`; return `<tr><td><b>${esc(s.title)}</b><div class="sub2">${s.phone ? `<a href="${SG.waLink(s.phone, '')}" target="_blank" rel="noopener">${esc(s.phone)}</a>` : esc(s.email)}</div></td>
+        <td><a href="https://${esc(d.name)}" target="_blank" rel="noopener">${esc(d.name)}</a></td><td>${yes(d.dns, d.checked)}${d.note ? `<div class="sub2 wrapt">${esc(d.note)}</div>` : ''}</td><td>${yes(d.ssl, d.checked)}</td>
+        <td>${dst[d.status] || (d.dns ? '<span class="chip wait">Waiting for you</span>' : '<span class="chip gray">Waiting for studio</span>')}</td>
+        <td class="r">${b('check', 'Check')} ${d.status === 'live' ? b('domain_off', 'Turn off', 'danger-outline') : b('approve', 'Approve', d.dns ? 'pri' : '')} ${b('remove', 'Remove', 'danger-outline')}</td></tr>`; }).join('') || '<tr><td colspan="6" class="muted">No domains yet. A studio adds it in My website, or press Add domain above.</td></tr>'}
+      </tbody></table></div>
+      <div class="two" style="margin-top:22px"><section class="panel"><h4>Connecting a domain</h4><ol class="steps"><li>The photographer adds the two DNS records shown in My website.</li><li>Press <b>Check</b> until DNS is correct.</li><li>In Hostinger hPanel, add the domain so that it opens this website’s folder, and turn on SSL.</li><li>Press <b>Approve</b>. Their website opens on the domain.</li></ol></section>
+      <section class="panel"><h4>Server IP for the A record</h4><p class="sub">Photographers see this number. Now: <b>${esc(j.ips.join(', ') || 'not found')}</b>${j.server_ip ? '' : ' (found automatically)'}</p>
+        <form class="linkrow" id="ipf" style="margin-top:12px"><input name="ip" aria-label="Server IP" placeholder="IP address from hPanel" value="${esc(j.server_ip)}"><button class="btn">Save</button></form></section></div>`);
+    const send = async (btn, data) => { try { const r = await SG.busy(btn, () => api('admin_site_action', data)); toast(r.message); } catch (e) { toast(e.message, true); } renderSites(); };
+    document.getElementById('ipf').addEventListener('submit', (e) => { e.preventDefault(); send(e.submitter, { action: 'server_ip', ip: e.target.ip.value.trim() }); });
+    document.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => {
+      const id = Number(b.dataset.id), s = L.find((x) => x.id === id), a = b.dataset.a;
+      if (a === 'domain') return modal(`<form><h3>Add domain</h3><p class="sub">${esc(s.title)}</p><input name="domain" required placeholder="vermafilms.com" autocapitalize="none" spellcheck="false" autofocus><div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Add domain</button></div></form>`, (d) => {
+        d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(d.querySelector('.pri'), () => api('admin_site_action', { id, action: 'domain', domain: e.target.domain.value })); d.close(); toast(r.message); renderSites(); } catch (err) { toast(err.message, true); } });
+      });
+      if (a === 'block' && !confirm(`Stop the website of ${s.title}? Visitors will see “paused”.`)) return;
+      if (a === 'remove') { if (confirm(`Remove ${s.domain.name} from ${s.title}?`)) send(b, { id, action: 'domain', domain: '' }); return; }
+      send(b, { id, action: a });
+    }));
   }
 
   // ------------------------------------------------------------------ users

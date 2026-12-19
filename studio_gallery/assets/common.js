@@ -44,10 +44,10 @@ const SG = {
 
 // Header and footer of the studio account and the admin panel (same look as the public website)
 // A big photo made small enough to open fast on a client's phone (the original is sent if the browser cannot read it)
-SG.shrink = async function (file, max) {
+SG.shrink = async function (file, max, keepUnder = 900000) {
   try {
     const b = await createImageBitmap(file), k = Math.min(1, max / Math.max(b.width, b.height));
-    if (k === 1 && file.size < 900000) return file;
+    if (k === 1 && file.size < keepUnder) return file;
     const c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height);
     const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
@@ -146,19 +146,19 @@ SG.slideshow = function (items, title) {
 };
 
 // QR code of a gallery link, with a ready-to-print PNG
-SG.qr = async function (url, title, studio) {
+SG.qr = async function (url, title, studio, scan = 'Scan to see the photos', use = 'Print it for the venue or the album cover. Guests scan it and the gallery opens.') {
   if (!window.qrcode) await new Promise((ok, no) => { const t = document.createElement('script'); t.src = 'assets/qr.js'; t.onload = ok; t.onerror = () => no(new Error('Could not load. Please check your internet.')); document.head.appendChild(t); });
   const q = window.qrcode(0, 'M'); q.addData(url); q.make();
   const n = q.getModuleCount(), W = 1000, box = 760, cell = Math.floor(box / n), size = cell * n;
   const c = document.createElement('canvas'); c.width = W; c.height = 1250; const x = c.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, 1250); x.textAlign = 'center';
   const text = (t, y, px, w, col) => { x.fillStyle = col; do { x.font = `${w} ${px}px Helvetica, Arial, sans-serif`; px -= 2; } while (x.measureText(t).width > 880 && px > 18); x.fillText(t, W / 2, y); };
-  text(title, 130, 66, 700, '#1d1b20'); text('Scan to see the photos', 195, 36, 400, '#5f5a64');
+  text(title, 130, 66, 700, '#1d1b20'); text(scan, 195, 36, 400, '#5f5a64');
   x.fillStyle = '#1d1b20'; const ox = (W - size) / 2, oy = 250;
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(ox + k * cell, oy + r * cell, cell, cell);
   text(studio, 1130, 44, 700, '#5a0f2c');
   const png = c.toDataURL('image/png');
-  SG.modal(`<h3>QR code</h3><p class="sub">Print it for the venue or the album cover. Guests scan it and the gallery opens.</p><img class="qrimg" src="${png}" alt="QR code for ${SG.esc(title)}">
+  SG.modal(`<h3>QR code</h3><p class="sub">${use}</p><img class="qrimg" src="${png}" alt="QR code for ${SG.esc(title)}">
     <div class="row-end"><button class="btn" data-close>Close</button><a class="btn pri" href="${png}" download="${SG.esc(title.replace(/[\\/:*?"<>|]/g, '_'))} - QR.png">⬇ Download QR</a></div>`);
 };
 
