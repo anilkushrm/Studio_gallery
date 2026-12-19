@@ -3,7 +3,7 @@
   const { api, esc, toast } = SG;
   const $app = document.getElementById('app');
   const token = new URLSearchParams(location.search).get('t') || '';
-  let kind = 'all';                         // all / photo / video, across the whole gallery
+  let kind = 'all';                         // all / photo / video: stays on while folders are opened
   let data, mine = false, folder = null;   // folder: null = all photos
   let faceIds = null;                       // Find my photos result (ids, best match first)
 
@@ -45,14 +45,14 @@
         ${g.face_search ? `<button class="btn sm face-btn" id="findMe">🤳 Find my photos</button>` : ''}
         <div class="sp"></div>
         ${shown.some((m) => !m.is_video) ? '<button class="btn sm" id="play">▶ <span class="hide-sm">Slideshow</span></button>' : ''}
-        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? 'this folder' : { all: 'all', photo: 'photos', video: 'videos' }[kind]}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button><button class="btn sm mobile-only" id="dlMenu">⬇ Download</button>` : ''}
+        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${{ all: folder !== null ? 'this folder' : 'all', photo: 'photos', video: 'videos' }[kind]}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button><button class="btn sm mobile-only" id="dlMenu">⬇ Download</button>` : ''}
         ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit<span class="hide-sm"> selection</span> →</button>'}
       </div>
       ${g.face_search && !faceIds ? `<div class="face-cta"><button class="btn face-btn" data-findme>🤳 Find my photos with a selfie</button></div>` : ''}
       ${faceIds ? `<div class="facebar"><span><b>🤳 Your photos</b> — ${faceIds.length ? `we found you in <b>${faceIds.length}</b> photo${faceIds.length > 1 ? 's' : ''}. Tap ♥ to select them for print.` : 'no matching photos found. Try a clearer selfie with good light.'}</span>
         <span class="sp"></span><button class="btn sm" id="findAgain">Try another selfie</button><button class="btn sm" id="faceClear">Show all photos ✕</button></div>` : ''}
       ${media.length && !faceIds ? `<div class="cfolders">${SG.folderBar({ media, names: folders.map((f) => f.name), cur: folder, kind, mainLabel: 'More photos', thumb: (m) => q(m, 'thumb') })}</div>` : ''}
-      ${media.length && !faceIds ? `<h2 class="cnow" id="now">${folder === null ? { all: 'All photos and videos', photo: 'All photos', video: 'All videos' }[media.some((m) => m.is_video) ? kind : 'photo'] : folder === '' ? 'More photos' : esc(folder.replace(/ \/ /g, ' › '))} <i>${shown.length.toLocaleString('en-IN')}${mine ? ' selected' : ''}</i></h2>` : ''}
+      ${media.length && !faceIds ? `<h2 class="cnow" id="now">${folder === null ? { all: 'All photos and videos', photo: 'All photos', video: 'All videos' }[media.some((m) => m.is_video) ? kind : 'photo'] : folder === '' ? 'More photos' : esc(folder.replace(/ \/ /g, ' › '))} <i>${shown.length.toLocaleString('en-IN')}${folder !== null && kind !== 'all' ? (kind === 'photo' ? ' photo' : ' video') + (shown.length === 1 ? '' : 's') : ''}${mine ? ' selected' : ''}</i></h2>` : ''}
       <main class="cgrid" id="grid">${shown.length ? shown.map((m, i) => `<div class="tile ${m.selected ? 'selring' : ''}">
           <img loading="lazy" src="${q(m, 'thumb')}" alt="" data-open="${i}" style="cursor:zoom-in">
           ${m.is_video ? '<span class="vbadge">▶ VIDEO</span>' : ''}
@@ -71,17 +71,17 @@
     document.querySelectorAll('[data-findme]').forEach((b) => (b.onclick = findMe));
     if (fa) fa.onclick = findMe;
     if (fc) fc.onclick = () => { faceIds = null; render(); };
-    document.querySelectorAll('[data-folder]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); pick(a.dataset.folder, 'all'); }));
+    document.querySelectorAll('[data-folder]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); pick(a.dataset.folder, kind); }));
     document.querySelectorAll('[data-kind]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); pick(null, a.dataset.kind); }));
     const dlAll = document.getElementById('dlAll'), dlSel = document.getElementById('dlSel');
-    const base = folder ? g.title + ' - ' + folder.replace(/ \/ /g, ' - ') : g.title + { all: '', photo: ' - Photos', video: ' - Videos' }[kind];
+    const base = g.title + (folder ? ' - ' + folder.replace(/ \/ /g, ' - ') : '') + { all: '', photo: ' - Photos', video: ' - Videos' }[kind];
     if (dlAll) dlAll.onclick = () => SG.downloadMany(scope.map(item), base);
     if (dlSel) dlSel.onclick = () => SG.downloadMany(sel.map(item), g.title + ' - Selected');
     const dlMenu = document.getElementById('dlMenu');
     if (dlMenu) dlMenu.onclick = () => {
       const nP = scope.filter((m) => !m.is_video).length, nV = scope.length - nP;
       SG.modal(`<h3>Download</h3><div class="dlparts">
-        <button class="btn gold" data-d="all">⬇ ${faceIds ? 'My photos' : folder !== null ? 'This folder' : { all: 'Everything', photo: 'All photos', video: 'All videos' }[kind]} · ${scope.length} files</button>
+        <button class="btn gold" data-d="all">⬇ ${faceIds ? 'My photos' : { all: folder !== null ? 'This folder' : 'Everything', photo: 'Photos', video: 'Videos' }[kind]} · ${scope.length} files</button>
         ${nV && nP ? `<button class="btn" data-d="photos">⬇ Photos only · ${nP}</button><button class="btn" data-d="videos">⬇ Videos only · ${nV}</button>` : ''}
         <button class="btn" data-d="sel" ${sel.length ? '' : 'disabled'}>♥ Selected photos · ${sel.length}</button></div>
         <div class="row-end"><button class="btn" data-close>Cancel</button></div>`, (d) => {

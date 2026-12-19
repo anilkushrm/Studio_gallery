@@ -249,14 +249,17 @@ SG.folderBar = function ({ media, names, cur, all, allLabel, mainLabel, thumb, k
     return `<a href="#" class="fcard ${on ? 'on' : ''}" ${on ? 'aria-current="true"' : ''} data-folder="${e(path === null ? all : path)}" ${path === null ? '' : 'data-drop="1"'} title="${e(label)}">
       <span class="fthumb">${icon}${c ? `<img loading="lazy" src="${e(thumb(c))}" alt="" onerror="this.remove()">` : ''}</span><span class="fname2"><b>${e(label)}</b><small>${say(list)}</small></span></a>`;
   };
-  const of = (path) => media.filter((m) => SG.inFolder(m.folder, path));
-  const roots = [...new Set(names.map((x) => x.split(' / ')[0]))], main = media.filter((m) => !m.folder);
+  // With "All photos" or "All videos" on, only folders that hold such files are listed and counted
+  const files = kind === 'photo' ? media.filter((m) => !m.is_video) : kind === 'video' ? media.filter((m) => m.is_video) : media;
+  const of = (path) => files.filter((m) => SG.inFolder(m.folder, path));
+  if (kind !== undefined) names = names.filter((x) => of(x).length);
+  const roots = [...new Set(names.map((x) => x.split(' / ')[0]))], main = files.filter((m) => !m.folder);
   const root = cur ? cur.split(' / ')[0] : '', subs = root ? names.filter((x) => x.startsWith(root + ' / ')) : [];
   const chip = (path, label) => `<a href="#" class="fchip ${cur === path ? 'on' : ''}" data-folder="${e(path)}" data-drop="1">${label} <i>${num(of(path).length)}</i></a>`;
   // Client page (kind given): All, All photos and All videos as a filter first, then every folder
   const nV = media.filter((m) => m.is_video).length, nP = media.length - nV;
   const draw = { all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>', photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m4 17 5-4 3 2.5 4-4 5 4.5"/>', video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3.5v9L15 13z"/>' };
-  const pill = (k, label, c) => `<a href="#" class="kind ${cur === null && kind === k ? 'on' : ''}" ${cur === null && kind === k ? 'aria-current="true"' : ''} data-kind="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${draw[k]}</svg><span>${label}</span><i>${num(c)}</i></a>`;
+  const pill = (k, label, c) => `<a href="#" class="kind ${kind === k ? 'on' : ''}" ${kind === k ? 'aria-current="true"' : ''} data-kind="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${draw[k]}</svg><span>${label}</span><i>${num(c)}</i></a>`;
   const kinds = kind === undefined ? '' : `<nav class="kinds" aria-label="Photos and videos">${nP && nV ? pill('all', 'All', media.length) : ''}${nP ? pill(nV ? 'photo' : 'all', 'All photos', nP) : ''}${nV ? pill(nP ? 'video' : 'all', 'All videos', nV) : ''}</nav>`;
   if (kinds && !roots.length) return kinds;
   return `${kinds}${kinds ? `<h2 class="fhead">Folders <i>${num(roots.length)}</i></h2>` : ''}<nav class="fcards" aria-label="Folders">${kinds ? '' : card(null, allLabel, media)}${roots.length && main.length ? card('', mainLabel, main) : ''}${roots.map((r) => card(r, r, of(r))).join('')}${add}</nav>
