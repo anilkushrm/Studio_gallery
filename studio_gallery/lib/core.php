@@ -256,6 +256,37 @@ function is_https(): bool {
         || (($_SERVER['SERVER_PORT'] ?? '') == 443);
 }
 
+/** True when the server follows our .htaccess, so /pricing works as well as /pricing.php. */
+function clean_urls(): bool {
+    return !empty($_SERVER['SG_CLEAN']) || !empty($_SERVER['REDIRECT_SG_CLEAN']) || getenv('SG_CLEAN') === '1';
+}
+
+/** Address of one of our pages: "app" or, where clean addresses do not work, "app.html". */
+function page_link(string $page): string {
+    if (clean_urls()) return $page;
+    return $page . (in_array($page, ['app', 'admin', 'share'], true) ? '.html' : '.php');
+}
+
+/**
+ * .htaccess is a hidden file and is easily missed in an upload. Put our part in place from lib/htaccess.txt;
+ * anything else in the file (added by the hosting) is kept.
+ */
+function ensure_htaccess(): void {
+    $file = dirname(__DIR__) . '/.htaccess';
+    $ours = (string)@file_get_contents(__DIR__ . '/htaccess.txt');
+    if ($ours === '') return;
+    $now = is_file($file) ? @file_get_contents($file) : '';
+    if ($now === false || str_contains($now, $ours)) return;
+    $rest = preg_replace('/# BEGIN Studio Gallery\n.*?# END Studio Gallery\n?/s', '', $now);
+    // Our own file from before the BEGIN/END marks
+    if ($rest === null || str_contains($rest, "# robots.txt must stay readable for search engines")) $rest = '';
+    if ($now !== '') @copy($file, sg_data_dir() . '/htaccess.old');
+    $tmp = $file . '.' . bin2hex(random_bytes(4));
+    if (@file_put_contents($tmp, $ours . ($rest === '' ? '' : "\n" . ltrim($rest))) === false) return;
+    @chmod($tmp, 0644);
+    if (!@rename($tmp, $file)) @unlink($tmp);
+}
+
 /** Website address including the folder, e.g. https://gallery.example.com or https://example.com/gallery */
 function base_url(): string {
     $override = setting('base_url');

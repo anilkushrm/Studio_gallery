@@ -44,7 +44,7 @@
       : u.plan_expires_at ? '<a href="#/plan" class="chip sel hide-sm"><span class="dot"></span>Plan expired · Recharge</a>'
       : '<a href="#/plan" class="chip wait hide-sm"><span class="dot"></span>No active plan · Buy now</a>';
     SG.footer(state.site, true);
-    return SG.header({ site: state.site.name, home: '#/dashboard', user: u, chip: planChip,
+    return SG.header({ site: state.site.name, home: './', user: u, chip: planChip,
       links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/plan', 'Plan', active === 'p']],
       menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin', 'Admin panel']] : []), ['./', 'Open website']],
     }) + (active === 'p' ? '' : expiryBanner());

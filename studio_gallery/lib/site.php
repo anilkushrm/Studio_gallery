@@ -4,7 +4,7 @@ define('SG', 1);
 require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 
-const SITE_V = '202612192055';
+const SITE_V = '202612192101';
 const POLICY_DATE = '19 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -54,7 +54,7 @@ const SITE_LEGAL = ['terms' => 'Terms & Conditions', 'privacy' => 'Privacy Polic
 function site_schema(): string {
     $u = base_url() . '/'; $org = ['@type' => 'Organization', '@id' => $u . '#org', 'name' => biz_name(), 'url' => $u, 'logo' => $u . 'assets/icon-192.png'];
     if ($e = setting('support_email')) $org['email'] = $e;
-    $offers = array_map(fn($p) => ['@type' => 'Offer', 'name' => $p['name'], 'price' => number_format($p['price_paise'] / 100, 2, '.', ''), 'priceCurrency' => 'INR', 'url' => $u . 'pricing'], plans_public());
+    $offers = array_map(fn($p) => ['@type' => 'Offer', 'name' => $p['name'], 'price' => number_format($p['price_paise'] / 100, 2, '.', ''), 'priceCurrency' => 'INR', 'url' => $u . page_link('pricing')], plans_public());
     return json_encode(['@context' => 'https://schema.org', '@graph' => [$org,
         ['@type' => 'WebSite', 'name' => site_name(), 'url' => $u, 'publisher' => ['@id' => $u . '#org']],
         ['@type' => 'SoftwareApplication', 'name' => site_name(), 'applicationCategory' => 'MultimediaApplication', 'operatingSystem' => 'Web', 'url' => $u, 'image' => $u . 'assets/img/share.jpg', 'description' => 'Unlimited photo and video storage and private client galleries for wedding studios.', 'offers' => $offers]]],
@@ -62,6 +62,9 @@ function site_schema(): string {
 }
 
 function page_head(string $title, string $desc, string $here = ''): void {
+    ensure_htaccess();
+    // Links are written as "pricing"; on a server without clean addresses they get their file name back
+    if (!clean_urls()) ob_start(fn($html) => preg_replace_callback('/(href="|location\.replace\(\')(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)(?=["#\'])/', fn($m) => $m[1] . page_link($m[2]), $html));
     header('Content-Type: text/html; charset=utf-8');
     $in = false;
     if (!empty($_COOKIE['sg_sess'])) { start_session(); $in = current_user() !== null; session_write_close(); }
@@ -74,7 +77,7 @@ function page_head(string $title, string $desc, string $here = ''): void {
 <title><?= h($title) ?></title>
 <meta name="description" content="<?= h($desc) ?>">
 <meta name="theme-color" content="#ffffff">
-<?php $url = base_url() . '/' . ($here === 'home' ? '' : $here); if ($here === '404'): ?><meta name="robots" content="noindex">
+<?php $url = base_url() . '/' . (in_array($here, ['home', '404', ''], true) ? '' : page_link($here)); if ($here === '404'): ?><meta name="robots" content="noindex">
 <base href="<?= h(base_url()) ?>/">
 <?php else: ?><link rel="canonical" href="<?= h($url) ?>">
 <meta property="og:url" content="<?= h($url) ?>">

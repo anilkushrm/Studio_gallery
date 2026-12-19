@@ -1,5 +1,5 @@
 // Public pages: load, links work, business details and prices appear, nothing unsafe is printed.
-import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import { execFileSync, spawn } from 'node:child_process';
 const B = 'http://127.0.0.1:3300', DATA = process.argv[2];
 let pass = 0, failN = 0; const ck = (n, ok, x = '') => { ok ? pass++ : failN++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${ok ? '' : '  ' + x}`); };
 const get = async (p) => { const r = await fetch(B + '/' + p); return { s: r.status, t: await r.text(), h: r.headers }; };
@@ -34,5 +34,17 @@ r = await get('sitemap.xml'); const locs = [...r.t.matchAll(/<loc>([^<]+)/g)].ma
 const ld = JSON.parse((await get('')).t.match(/ld\+json">(.*?)<\/script>/s)[1]); ck('structured data prices', ld['@graph'][2].offers.some((o) => o.price === '123456.00'));
 ck('share image', (await get('assets/img/share.jpg')).s === 200); r = await get('404.php'); ck('404 page', r.s === 404 && r.t.includes('noindex'));
 for (const p of ['share', 'admin', 'app']) ck(p + ' stays out of search', (await get(p)).t.includes('noindex'));
+
+// The same site on a server without .htaccess (it was left out of an upload): every link must still open a page
+const W = process.argv[4] + '/plain', P = 'http://127.0.0.1:3301'; fs.mkdirSync(W); fs.cpSync(new URL('../studio_gallery', import.meta.url).pathname.replace(/%20/g, ' '), W + '/site', { recursive: true });
+ck('lib/htaccess.txt is the same as .htaccess', fs.readFileSync(W + '/site/.htaccess', 'utf8') === fs.readFileSync(W + '/site/lib/htaccess.txt', 'utf8'));
+const want = fs.readFileSync(W + '/site/.htaccess', 'utf8'); fs.writeFileSync(W + '/site/.htaccess', '# host line\n');
+const srv = spawn('php', ['-S', '127.0.0.1:3301'], { cwd: W + '/site', stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1000));
+const real = (p) => fs.existsSync(W + '/site/' + p); const found = new Set();
+for (const p of ['index', 'pricing', 'about', 'contact', 'terms', 'privacy', 'refund', 'shipping']) { const t = await (await fetch(`${P}/${p}.php`)).text(); for (const m of t.matchAll(/href="([^"#:?]+)(?=["#?])/g)) found.add(m[1]); ck('plain canonical ' + p, t.includes(`rel="canonical" href="${P}/${p === 'index' ? '' : p + '.php'}"`)); }
+for (const l of found) ck('plain link ' + l, l === './' || real(l)); ck('plain old hash links', (await (await fetch(P + '/index.php')).text()).includes("location.replace('app.html'"));
+for (const m of (await (await fetch(P + '/sitemap.php')).text()).matchAll(/<loc>[^<]*\/([^<]*)</g)) ck('plain sitemap ' + m[1], !m[1] || real(m[1]));
+const now = fs.readFileSync(W + '/site/.htaccess', 'utf8'); ck('.htaccess put in place, host line kept', now.startsWith(want) && now.endsWith('# host line\n')); await fetch(P + '/index.php'); ck('and only once', fs.readFileSync(W + '/site/.htaccess', 'utf8') === now);
+fs.unlinkSync(W + '/site/.htaccess'); await fetch(P + '/api.php?r=me'); ck('.htaccess created when missing', fs.readFileSync(W + '/site/.htaccess', 'utf8') === want); srv.kill();
 
 console.log(`\n${pass} passed, ${failN} failed`);

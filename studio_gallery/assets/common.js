@@ -265,3 +265,12 @@ SG.folderBar = function ({ media, names, cur, all, allLabel, mainLabel, thumb, k
   return `${kinds}${kinds ? `<h2 class="fhead">Folders <i>${num(roots.length)}</i></h2>` : ''}<nav class="fcards" aria-label="Folders">${kinds ? '' : card(null, allLabel, media)}${roots.length && main.length ? card('', mainLabel, main) : ''}${roots.map((r) => card(r, r, of(r))).join('')}${add}</nav>
     ${subs.length ? `<nav class="fsubs" aria-label="Folders inside ${e(root)}"><span>Inside ${e(root)}</span>${chip(root, 'All')}${subs.map((x) => chip(x, e(x.slice(root.length + 3).replace(/ \/ /g, ' › ')))).join('')}</nav>` : ''}`;
 };
+
+// This page opened as app.html (not /app): the server has no clean addresses, so page links need their file name
+if (/\.html$/.test(location.pathname)) {
+  const fix = (e) => {
+    const a = e.target.closest?.('a[href]'), m = a && a.getAttribute('href').match(/^(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)(#.*)?$/);
+    if (m) a.setAttribute('href', m[1] + (/^(app|admin|share)$/.test(m[1]) ? '.html' : '.php') + (m[2] || ''));
+  };
+  for (const t of ['pointerdown', 'focusin', 'click', 'contextmenu']) document.addEventListener(t, fix, true);
+}

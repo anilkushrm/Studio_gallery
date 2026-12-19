@@ -14,6 +14,7 @@ header('Referrer-Policy: same-origin');
 // ================================================================= public
 
 function route_me(): void {
+    ensure_htaccess();
     $u = current_user();
     if (!admin_exists()) setup_code();   // writes SETUP_CODE.php next to admin.html on first visit
     out([
@@ -285,7 +286,7 @@ function route_gallery(): void {
         'media' => $media,
         'folders' => gallery_folders((int)$g['id']),
         'faces' => face_stats((int)$g['id']),
-        'share_url' => base_url() . '/share?t=' . rawurlencode($g['share_token']),
+        'share_url' => base_url() . '/' . page_link('share') . '?t=' . rawurlencode($g['share_token']),
         'user' => public_user($u),
         'chunk_size' => upload_chunk_size(),
     ]);
@@ -1278,12 +1279,12 @@ function route_smug_connect(): void {
     if (!smug_has_keys()) {
         $c = smug_cfg();
         $miss = $c['key'] === '' && $c['secret'] === '' ? 'API Key and API Secret are' : ($c['key'] === '' ? 'API Key is' : 'API Secret is');
-        header('Location: admin#settings?e=' . rawurlencode("SmugMug $miss not saved yet. Paste them in Settings and click Save settings, then Connect.")); exit;
+        header('Location: ' . page_link('admin') . '#settings?e=' . rawurlencode("SmugMug $miss not saved yet. Paste them in Settings and click Save settings, then Connect.")); exit;
     }
     try {
         [$rt, $rts] = smug_request_token(base_url() . '/api.php?r=smug_callback');
     } catch (Throwable $e) {
-        header('Location: admin#settings?e=' . rawurlencode($e->getMessage())); exit;
+        header('Location: ' . page_link('admin') . '#settings?e=' . rawurlencode($e->getMessage())); exit;
     }
     $_SESSION['smug_rt'] = $rt;
     $_SESSION['smug_rts'] = $rts;
@@ -1297,13 +1298,13 @@ function route_smug_callback(): void {
     $rts = (string)($_SESSION['smug_rts'] ?? '');
     unset($_SESSION['smug_rt'], $_SESSION['smug_rts']);
     if ($rt === '' || !hash_equals($rt, (string)($_GET['oauth_token'] ?? '')) || empty($_GET['oauth_verifier'])) {
-        header('Location: admin#settings?e=' . rawurlencode('SmugMug connection was cancelled or expired. Please try again.')); exit;
+        header('Location: ' . page_link('admin') . '#settings?e=' . rawurlencode('SmugMug connection was cancelled or expired. Please try again.')); exit;
     }
     try {
         $nick = smug_access_token($rt, $rts, (string)$_GET['oauth_verifier']);
-        header('Location: admin#settings?ok=' . rawurlencode("SmugMug connected as $nick ✓"));
+        header('Location: ' . page_link('admin') . '#settings?ok=' . rawurlencode("SmugMug connected as $nick ✓"));
     } catch (Throwable $e) {
-        header('Location: admin#settings?e=' . rawurlencode($e->getMessage()));
+        header('Location: ' . page_link('admin') . '#settings?e=' . rawurlencode($e->getMessage()));
     }
     exit;
 }
