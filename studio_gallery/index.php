@@ -7,7 +7,7 @@ page_head('Wedding photo and video gallery for studios | ' . site_name(), 'Store
   <div class="in say">
     <h1>Deliver every wedding in one private gallery</h1>
     <p>Store unlimited photos and unlimited videos, share one link, and receive your client’s album selection.</p>
-    <p class="go"><a class="b dark big" href="app.html#/register"><?= $trial > 0 ? 'Start free trial' : 'Create your gallery' ?></a><a class="b line big" href="#pricing">See pricing</a></p>
+    <p class="go"><a class="b dark big" href="app#/register"><?= $trial > 0 ? 'Start free trial' : 'Create your gallery' ?></a><a class="b line big" href="#pricing">See pricing</a></p>
     <p class="small"><?= $trial > 0 ? $trial . ' day' . ($trial > 1 ? 's' : '') . ' free for new accounts. ' : '' ?>Clients open the link without an account.</p>
   </div>
   <div class="in" id="how">
@@ -64,7 +64,7 @@ page_head('Wedding photo and video gallery for studios | ' . site_name(), 'Store
 
 <section class="face" id="features"><div class="in">
   <img src="assets/img/guests.webp" alt="Three wedding guests smiling at photos on a phone" loading="lazy">
-  <div><h2>Guests find their own photos with a selfie</h2><p>A wedding can have thousands of photos. A guest takes one selfie and sees the pictures they appear in.</p><p>The selfie is processed on the guest’s phone and is never uploaded. You choose which galleries offer it.</p><a class="b dark" href="app.html#/register">Create your gallery</a></div>
+  <div><h2>Guests find their own photos with a selfie</h2><p>A wedding can have thousands of photos. A guest takes one selfie and sees the pictures they appear in.</p><p>The selfie is processed on the guest’s phone and is never uploaded. You choose which galleries offer it.</p><a class="b dark" href="app#/register">Create your gallery</a></div>
 </div></section>
 
 <section class="ctrl" id="control">
@@ -96,17 +96,17 @@ page_head('Wedding photo and video gallery for studios | ' . site_name(), 'Store
 </section>
 
 <section class="price" id="pricing">
-  <div class="in"><div class="phd"><h2>One plan, every feature</h2><p>Pay for a month or a year. Plans do not renew automatically, so you are never charged without your approval.</p><p><a href="refund.php">Cancellation and refund policy</a></p></div><?php plan_cards(); ?></div>
+  <div class="in"><div class="phd"><h2>One plan, every feature</h2><p>Pay for a month or a year. Plans do not renew automatically, so you are never charged without your approval.</p><p><a href="refund">Cancellation and refund policy</a></p></div><?php plan_cards(); ?></div>
 </section>
 
 <section class="faq">
   <div class="in"><h2>Common questions</h2><div>
     <details open><summary>Does my client need an account?</summary><p>No. The link is enough to view, select and, if you allow it, download.</p></details>
     <details><summary>Can I store videos too?</summary><p>Yes. You can keep unlimited photos and unlimited videos while your plan is active. A new video takes a few minutes to get ready before it can be played or downloaded.</p></details>
-    <details><summary>What happens when my plan ends?</summary><p>New uploads and client links pause. You can still log in and download your files. Recharge and everything starts again. Please do not leave files unattended for long on an ended plan; see the <a href="terms.php">terms</a>.</p></details>
+    <details><summary>What happens when my plan ends?</summary><p>New uploads and client links pause. You can still log in and download your files. Recharge and everything starts again. Please do not leave files unattended for long on an ended plan; see the <a href="terms">terms</a>.</p></details>
     <details><summary>How do I pay?</summary><p><?= pay_mode() === 'razorpay' ? 'Online by UPI, card, net banking or wallet through Razorpay. The plan starts as soon as the payment succeeds.' : 'Scan our UPI QR with any UPI app and send the payment details. The plan starts after we check the payment.' ?></p></details>
   </div></div>
 </section>
 
-<section class="last"><div class="in"><div class="cta"><div><h2>Your next gallery can go out today</h2><p>Set up your account in about a minute and upload your first gallery.</p><p class="go"><a class="b sun big" href="app.html#/register">Create your gallery</a><?php if ($w = wa_url('Hello, I want to know more about ' . site_name() . '.')): ?><a class="b ghost big" href="<?= h($w) ?>" target="_blank" rel="noopener">Ask on WhatsApp</a><?php endif ?></p></div><img src="assets/img/palace.webp" alt="Bride and groom standing in a palace corridor" loading="lazy"></div></div></section>
+<section class="last"><div class="in"><div class="cta"><div><h2>Your next gallery can go out today</h2><p>Set up your account in about a minute and upload your first gallery.</p><p class="go"><a class="b sun big" href="app#/register">Create your gallery</a><?php if ($w = wa_url('Hello, I want to know more about ' . site_name() . '.')): ?><a class="b ghost big" href="<?= h($w) ?>" target="_blank" rel="noopener">Ask on WhatsApp</a><?php endif ?></p></div><img src="assets/img/palace.webp" alt="Bride and groom standing in a palace corridor" loading="lazy"></div></div></section>
 <?php page_foot();

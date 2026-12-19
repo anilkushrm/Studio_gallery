@@ -43,6 +43,17 @@ const SG = {
 };
 
 // Header and footer of the studio account and the admin panel (same look as the public website)
+// A big photo made small enough to open fast on a client's phone (the original is sent if the browser cannot read it)
+SG.shrink = async function (file, max) {
+  try {
+    const b = await createImageBitmap(file), k = Math.min(1, max / Math.max(b.width, b.height));
+    if (k === 1 && file.size < 900000) return file;
+    const c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height);
+    const out = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+    return out ? new File([out], 'poster.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
+};
 // Two letters for a studio without a logo
 SG.initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase() || '?';
 SG.header = function ({ site, home, links, chip = '', user, menu }) {
@@ -59,8 +70,8 @@ SG.footer = function (site, show) {
   const f = document.getElementById('foot'); if (!f) return;
   f.hidden = !show; if (!show) return;
   const e = SG.esc, wa = SG.waLink(site.support_whatsapp, `Hello, I need help with ${site.name}.`);
-  f.innerHTML = `<div class="foot-in"><a class="logo light" href="index.php"><i></i><span>${e(site.name)}</span></a>
-    <nav aria-label="Policies"><a href="terms.php">Terms</a><a href="privacy.php">Privacy</a><a href="refund.php">Refunds</a><a href="shipping.php">Delivery</a><a href="contact.php">Contact</a></nav>
+  f.innerHTML = `<div class="foot-in"><a class="logo light" href="./"><i></i><span>${e(site.name)}</span></a>
+    <nav aria-label="Policies"><a href="terms">Terms</a><a href="privacy">Privacy</a><a href="refund">Refunds</a><a href="shipping">Delivery</a><a href="contact">Contact</a></nav>
     <div class="foot-help">${wa ? `<a class="btn sm" target="_blank" rel="noopener" href="${e(wa)}">Help on WhatsApp</a>` : ''}${site.support_email ? `<a href="mailto:${e(site.support_email)}">${e(site.support_email)}</a>` : ''}</div></div>
     <p>© ${new Date().getFullYear()} ${e(site.name)}. Unlimited photo and video storage for studios.</p>`;
 };
@@ -222,4 +233,32 @@ SG.downloadMany = async function (items, folderName) {
     <div class="row-end"><button class="btn" data-close>Close</button></div>`, (d) => {
     d.querySelectorAll('.dlpart').forEach((a) => a.addEventListener('click', () => { a.classList.add('done'); if (!a.textContent.startsWith('✓')) a.textContent = '✓ ' + a.textContent.replace('⬇ ', ''); }));
   });
+};
+
+// Folders of a gallery. Paths look like "Wedding / Haldi": one card per main folder, and a row of its sub-folders once it is open.
+SG.inFolder = (file, path) => path === null || file === path || (path !== '' && file.startsWith(path + ' / '));
+SG.folderBar = function ({ media, names, cur, all, allLabel, mainLabel, thumb, kind, add = '' }) {
+  const e = SG.esc, num = (x) => x.toLocaleString('en-IN');
+  const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  const say = (list) => {
+    const v = list.filter((m) => m.is_video).length, p = list.length - v;
+    return [p ? `${num(p)} photo${p > 1 ? 's' : ''}` : '', v ? `${num(v)} video${v > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ') || 'Empty';
+  };
+  const card = (path, label, list) => {
+    const c = list.find((m) => !m.is_video && thumb(m)) || list.find(thumb), on = path === null ? cur === null : path === '' ? cur === '' : cur !== null && SG.inFolder(cur, path);
+    return `<a href="#" class="fcard ${on ? 'on' : ''}" ${on ? 'aria-current="true"' : ''} data-folder="${e(path === null ? all : path)}" ${path === null ? '' : 'data-drop="1"'} title="${e(label)}">
+      <span class="fthumb">${icon}${c ? `<img loading="lazy" src="${e(thumb(c))}" alt="" onerror="this.remove()">` : ''}</span><span class="fname2"><b>${e(label)}</b><small>${say(list)}</small></span></a>`;
+  };
+  const of = (path) => media.filter((m) => SG.inFolder(m.folder, path));
+  const roots = [...new Set(names.map((x) => x.split(' / ')[0]))], main = media.filter((m) => !m.folder);
+  const root = cur ? cur.split(' / ')[0] : '', subs = root ? names.filter((x) => x.startsWith(root + ' / ')) : [];
+  const chip = (path, label) => `<a href="#" class="fchip ${cur === path ? 'on' : ''}" data-folder="${e(path)}" data-drop="1">${label} <i>${num(of(path).length)}</i></a>`;
+  // Client page (kind given): All, All photos and All videos as a filter first, then every folder
+  const nV = media.filter((m) => m.is_video).length, nP = media.length - nV;
+  const draw = { all: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>', photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m4 17 5-4 3 2.5 4-4 5 4.5"/>', video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 11 6-3.5v9L15 13z"/>' };
+  const pill = (k, label, c) => `<a href="#" class="kind ${cur === null && kind === k ? 'on' : ''}" ${cur === null && kind === k ? 'aria-current="true"' : ''} data-kind="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${draw[k]}</svg><span>${label}</span><i>${num(c)}</i></a>`;
+  const kinds = kind === undefined ? '' : `<nav class="kinds" aria-label="Photos and videos">${nP && nV ? pill('all', 'All', media.length) : ''}${nP ? pill(nV ? 'photo' : 'all', 'All photos', nP) : ''}${nV ? pill(nP ? 'video' : 'all', 'All videos', nV) : ''}</nav>`;
+  if (kinds && !roots.length) return kinds;
+  return `${kinds}${kinds ? `<h2 class="fhead">Folders <i>${num(roots.length)}</i></h2>` : ''}<nav class="fcards" aria-label="Folders">${kinds ? '' : card(null, allLabel, media)}${roots.length && main.length ? card('', mainLabel, main) : ''}${roots.map((r) => card(r, r, of(r))).join('')}${add}</nav>
+    ${subs.length ? `<nav class="fsubs" aria-label="Folders inside ${e(root)}"><span>Inside ${e(root)}</span>${chip(root, 'All')}${subs.map((x) => chip(x, e(x.slice(root.length + 3).replace(/ \/ /g, ' › ')))).join('')}</nav>` : ''}`;
 };

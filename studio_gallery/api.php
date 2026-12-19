@@ -147,24 +147,32 @@ function route_studio_save(): void {
     if ($insta !== '' && !preg_match('/^[A-Za-z0-9._]{1,30}$/', $insta)) fail('Please check the Instagram name.');
     $logo = save_image_upload('logo', 'studio_logos', 'u' . $u['id'], 2 * 1048576);
     $old = (string)$u['studio_logo'];
+    $poster = save_image_upload('poster', 'studio_logos', 'p' . $u['id'], 6 * 1048576);
+    $oldPoster = (string)$u['studio_poster'];
+    $keepPoster = $poster !== '' ? $poster : (int_in('remove_poster') ? '' : $oldPoster);
     $keep = $logo !== '' ? $logo : (int_in('remove_logo') ? '' : $old);
-    db()->prepare('UPDATE users SET name = ?, phone = ?, studio_name = ?, studio_phone = ?, studio_insta = ?, studio_logo = ?, enquiry_on = ?, show_email = ?, show_phone = ? WHERE id = ?')
-        ->execute([$name, $mobile, str_in('studio_name', 60), $phone, $insta, $keep, int_in('enquiry_on') ? 1 : 0, int_in('show_email') ? 1 : 0, int_in('show_phone') ? 1 : 0, $u['id']]);
+    db()->prepare('UPDATE users SET name = ?, phone = ?, studio_name = ?, studio_phone = ?, studio_insta = ?, studio_logo = ?, studio_poster = ?, enquiry_on = ?, show_email = ?, show_phone = ? WHERE id = ?')
+        ->execute([$name, $mobile, str_in('studio_name', 60), $phone, $insta, $keep, $keepPoster, int_in('enquiry_on') ? 1 : 0, int_in('show_email') ? 1 : 0, int_in('show_phone') ? 1 : 0, $u['id']]);
     if ($old !== '' && $old !== $keep) @unlink(sg_data_dir() . '/' . $old);
+    if ($oldPoster !== '' && $oldPoster !== $keepPoster) @unlink(sg_data_dir() . '/' . $oldPoster);
     out(['message' => 'Profile saved. Your client links are updated.']);
 }
 
-/** Logo: the studio itself, or a client with a working gallery link. */
-function route_studio_logo(): void {
+/** Logo and poster: the studio itself, or a client with a working gallery link. */
+function send_studio_image(string $column): void {
     if (($_GET['t'] ?? '') !== '') {
         $g = gallery_by_token();
-        $st = db()->prepare('SELECT studio_logo FROM users WHERE id = ?');
+        $st = db()->prepare("SELECT $column FROM users WHERE id = ?");
         $st->execute([$g['user_id']]);
-        $logo = (string)$st->fetchColumn();
-    } else $logo = (string)require_user()['studio_logo'];
+        $file = (string)$st->fetchColumn();
+    } else $file = (string)require_user()[$column];
     session_write_close();
-    send_private_image($logo === '' ? '' : sg_data_dir() . '/' . $logo);
+    send_private_image($file === '' ? '' : sg_data_dir() . '/' . $file);
 }
+
+function route_studio_logo(): void { send_studio_image('studio_logo'); }
+
+function route_studio_poster(): void { send_studio_image('studio_poster'); }
 
 function route_gallery_cover(): void {
     $u = require_user();
@@ -277,7 +285,7 @@ function route_gallery(): void {
         'media' => $media,
         'folders' => gallery_folders((int)$g['id']),
         'faces' => face_stats((int)$g['id']),
-        'share_url' => base_url() . '/share.html?t=' . rawurlencode($g['share_token']),
+        'share_url' => base_url() . '/share?t=' . rawurlencode($g['share_token']),
         'user' => public_user($u),
         'chunk_size' => upload_chunk_size(),
     ]);
@@ -589,9 +597,17 @@ function route_folder_rename(): void {
     $from = clean_folder(str_in('name', 200));
     $to = clean_folder(str_in('to', 200));
     if ($from === '' || $to === '') fail('Enter a folder name.');
-    ensure_folder((int)$g['id'], $to);
-    db()->prepare('UPDATE media SET folder = ? WHERE gallery_id = ? AND folder = ?')->execute([$to, $g['id'], $from]);
-    if ($from !== $to) db()->prepare('DELETE FROM folders WHERE gallery_id = ? AND name = ?')->execute([$g['id'], $from]);
+    if ($from === $to) out(['name' => $to]);
+    // Folders inside it ("From / Haldi") move along
+    $len = mb_strlen($from);
+    $names = array_filter(array_column(gallery_folders((int)$g['id']), 'name'), fn($n) => $n === $from || str_starts_with($n, $from . ' / '));
+    foreach ($names as $n) if (mb_strlen($to . mb_substr($n, $len)) > 80) fail('This name is too long for the folders inside it.');
+    $pdo = db();
+    $pdo->beginTransaction();
+    $pdo->prepare("UPDATE media SET folder = ? || substr(folder, ?) WHERE gallery_id = ? AND (folder = ? OR substr(folder, 1, ?) = ?)")->execute([$to, $len + 1, $g['id'], $from, $len + 3, $from . ' / ']);
+    foreach ($names as $n) $pdo->prepare('DELETE FROM folders WHERE gallery_id = ? AND name = ?')->execute([$g['id'], $n]);
+    foreach ($names as $n) ensure_folder((int)$g['id'], $to . mb_substr($n, $len));
+    $pdo->commit();
     out(['name' => $to]);
 }
 
@@ -850,7 +866,7 @@ function owner_service_on(int $ownerId): bool {
 
 function route_share(): void {
     $g = gallery_by_token();
-    $owner = db()->prepare('SELECT name, email, phone, studio_name, studio_phone, studio_insta, studio_logo, enquiry_on, show_email, show_phone FROM users WHERE id = ?');
+    $owner = db()->prepare('SELECT name, email, phone, studio_name, studio_phone, studio_insta, studio_logo, studio_poster, enquiry_on, show_email, show_phone FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
     $o = $owner->fetch();
     $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, m.size, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
@@ -861,7 +877,7 @@ function route_share(): void {
         'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder'], 'size' => (int)$m['size']], $st->fetchAll()),
         'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
         'studio' => ['person' => $o['studio_name'] !== '' && $o['studio_name'] !== $o['name'] ? $o['name'] : '', 'email' => (int)$o['show_email'] === 1 ? $o['email'] : '',
-            'phone' => (int)$o['show_phone'] === 1 ? ($o['studio_phone'] ?: $o['phone']) : '', 'insta' => $o['studio_insta'], 'logo' => $o['studio_logo'] !== '', 'enquiry' => (int)$o['enquiry_on'] === 1],
+            'phone' => (int)$o['show_phone'] === 1 ? ($o['studio_phone'] ?: $o['phone']) : '', 'insta' => $o['studio_insta'], 'logo' => $o['studio_logo'] !== '', 'poster' => $o['studio_poster'] !== '' ? substr(md5($o['studio_poster']), 0, 8) : '', 'enquiry' => (int)$o['enquiry_on'] === 1],
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
     ]);
 }
@@ -1174,11 +1190,11 @@ function route_admin_user_action(): void {
             $pdo = db();
             $pdo->beginTransaction();
             $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
-            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0, studio_name = '', studio_phone = '', studio_insta = '', studio_logo = '' WHERE id = ?")
+            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0, studio_name = '', studio_phone = '', studio_insta = '', studio_logo = '', studio_poster = '' WHERE id = ?")
                 ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
             $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
             $pdo->commit();
-            if ((string)$u['studio_logo'] !== '') @unlink(sg_data_dir() . '/' . $u['studio_logo']);
+            foreach (['studio_logo', 'studio_poster'] as $c) if ((string)$u[$c] !== '') @unlink(sg_data_dir() . '/' . $u[$c]);
             out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
         case 'edit':
             $email = strtolower(str_in('email', 120));
@@ -1262,12 +1278,12 @@ function route_smug_connect(): void {
     if (!smug_has_keys()) {
         $c = smug_cfg();
         $miss = $c['key'] === '' && $c['secret'] === '' ? 'API Key and API Secret are' : ($c['key'] === '' ? 'API Key is' : 'API Secret is');
-        header('Location: admin.html#settings?e=' . rawurlencode("SmugMug $miss not saved yet. Paste them in Settings and click Save settings, then Connect.")); exit;
+        header('Location: admin#settings?e=' . rawurlencode("SmugMug $miss not saved yet. Paste them in Settings and click Save settings, then Connect.")); exit;
     }
     try {
         [$rt, $rts] = smug_request_token(base_url() . '/api.php?r=smug_callback');
     } catch (Throwable $e) {
-        header('Location: admin.html#settings?e=' . rawurlencode($e->getMessage())); exit;
+        header('Location: admin#settings?e=' . rawurlencode($e->getMessage())); exit;
     }
     $_SESSION['smug_rt'] = $rt;
     $_SESSION['smug_rts'] = $rts;
@@ -1281,13 +1297,13 @@ function route_smug_callback(): void {
     $rts = (string)($_SESSION['smug_rts'] ?? '');
     unset($_SESSION['smug_rt'], $_SESSION['smug_rts']);
     if ($rt === '' || !hash_equals($rt, (string)($_GET['oauth_token'] ?? '')) || empty($_GET['oauth_verifier'])) {
-        header('Location: admin.html#settings?e=' . rawurlencode('SmugMug connection was cancelled or expired. Please try again.')); exit;
+        header('Location: admin#settings?e=' . rawurlencode('SmugMug connection was cancelled or expired. Please try again.')); exit;
     }
     try {
         $nick = smug_access_token($rt, $rts, (string)$_GET['oauth_verifier']);
-        header('Location: admin.html#settings?ok=' . rawurlencode("SmugMug connected as $nick ✓"));
+        header('Location: admin#settings?ok=' . rawurlencode("SmugMug connected as $nick ✓"));
     } catch (Throwable $e) {
-        header('Location: admin.html#settings?e=' . rawurlencode($e->getMessage()));
+        header('Location: admin#settings?e=' . rawurlencode($e->getMessage()));
     }
     exit;
 }

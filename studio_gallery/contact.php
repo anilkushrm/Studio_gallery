@@ -7,7 +7,7 @@ $topics = [
     ['Your account or password', 'Write from your registered email so we can find the account quickly.', 'Account help'],
     ['A photo of you in a gallery', 'Send the gallery link and tell us which photo. We will pass it to the studio.', 'Photo removal request'],
 ];
-page_head('Contact us – ' . site_name(), 'How to reach ' . site_name() . ' for help with payments, accounts and galleries.', 'contact.php');
+page_head('Contact us – ' . site_name(), 'How to reach ' . site_name() . ' for help with payments, accounts and galleries.', 'contact');
 ?>
 <section class="phead"><div class="in"><h1>Contact us</h1><p>Tell us what you need help with. A few details in the first message let us solve it faster.</p></div></section>
 <div class="in reachus">

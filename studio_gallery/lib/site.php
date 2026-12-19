@@ -4,7 +4,7 @@ define('SG', 1);
 require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 
-const SITE_V = '202612192044';
+const SITE_V = '202612192052';
 const POLICY_DATE = '19 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -28,7 +28,7 @@ function wa_url(string $text = ''): string {
 function public_phone(): string { return setting('show_phone') === '1' ? setting('support_phone') : ''; }
 function tel_url(string $p): string { return 'tel:' . preg_replace('/[^\d+]/', '', $p); }
 
-const SITE_NAV = ['index.php#features' => 'Features', 'pricing.php' => 'Pricing', 'about.php' => 'About', 'contact.php' => 'Contact'];
+const SITE_NAV = ['./#features' => 'Features', 'pricing' => 'Pricing', 'about' => 'About', 'contact' => 'Contact'];
 /** Features menu: group => [anchor on the home page, title, short text, icon path, photo, text on the photo card, new?] */
 const SITE_FEATURES = [
     'Store and deliver' => [
@@ -48,13 +48,13 @@ const SITE_FEATURES = [
         ['control', 'Client controls', 'Decide who can download', 'M4 8h9m5 0h2M4 16h2m5 0h9M15.500 5.500v5M8.500 13.500v5', 'mehndi2', 'Set downloads, videos and selfie search per gallery.', 0],
     ],
 ];
-const SITE_LEGAL = ['terms.php' => 'Terms & Conditions', 'privacy.php' => 'Privacy Policy', 'refund.php' => 'Cancellation & Refund', 'shipping.php' => 'Shipping & Delivery'];
+const SITE_LEGAL = ['terms' => 'Terms & Conditions', 'privacy' => 'Privacy Policy', 'refund' => 'Cancellation & Refund', 'shipping' => 'Shipping & Delivery'];
 
 /** Facts for search engines (home page): who runs it, what it is and the real prices. */
 function site_schema(): string {
     $u = base_url() . '/'; $org = ['@type' => 'Organization', '@id' => $u . '#org', 'name' => biz_name(), 'url' => $u, 'logo' => $u . 'assets/icon-192.png'];
     if ($e = setting('support_email')) $org['email'] = $e;
-    $offers = array_map(fn($p) => ['@type' => 'Offer', 'name' => $p['name'], 'price' => number_format($p['price_paise'] / 100, 2, '.', ''), 'priceCurrency' => 'INR', 'url' => $u . 'pricing.php'], plans_public());
+    $offers = array_map(fn($p) => ['@type' => 'Offer', 'name' => $p['name'], 'price' => number_format($p['price_paise'] / 100, 2, '.', ''), 'priceCurrency' => 'INR', 'url' => $u . 'pricing'], plans_public());
     return json_encode(['@context' => 'https://schema.org', '@graph' => [$org,
         ['@type' => 'WebSite', 'name' => site_name(), 'url' => $u, 'publisher' => ['@id' => $u . '#org']],
         ['@type' => 'SoftwareApplication', 'name' => site_name(), 'applicationCategory' => 'MultimediaApplication', 'operatingSystem' => 'Web', 'url' => $u, 'image' => $u . 'assets/img/share.jpg', 'description' => 'Unlimited photo and video storage and private client galleries for wedding studios.', 'offers' => $offers]]],
@@ -93,24 +93,24 @@ function page_head(string $title, string $desc, string $here = ''): void {
 <?php if ($here === 'home'): ?><script type="application/ld+json"><?= site_schema() ?></script>
 <?php endif ?>
 <link rel="stylesheet" href="assets/site.css?v=<?= SITE_V ?>">
-<script>if (/^#\//.test(location.hash)) location.replace('app.html' + location.hash);</script>
+<script>if (/^#\//.test(location.hash)) location.replace('app' + location.hash);</script>
 </head>
 <body<?= $here === 'home' ? ' class="home"' : '' ?>>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="in">
-    <a class="brand" href="index.php"><img src="assets/icon.svg?v=<?= SITE_V ?>" alt="" width="36" height="36"><?= h(site_name()) ?></a>
+    <a class="brand" href="./"><img src="assets/icon.svg?v=<?= SITE_V ?>" alt="" width="36" height="36"><?= h(site_name()) ?></a>
     <button class="burger" id="burger" aria-expanded="false" aria-controls="menu">Menu</button>
     <nav id="menu" aria-label="Main">
       <div class="links">
-        <a href="index.php#how">How it works</a>
+        <a href="./#how">How it works</a>
         <div class="drop" id="drop"><button type="button" aria-expanded="false" aria-controls="feat">Features<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.500 4.500 6 8l3.500-3.500"/></svg></button>
           <div class="panel" id="feat"><div class="groups"><?php foreach (SITE_FEATURES as $grp => $items): ?><div><h2><?= $grp ?></h2><?php foreach ($items as [$u, $t, $d, $ic, $im, $tx, $new]): ?>
-            <a href="index.php#<?= $u ?>" data-img="<?= $im ?>" data-tx="<?= h($tx) ?>"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $ic ?>"/></svg></i><span><b><?= $t ?><?= $new ? ' <em>New</em>' : '' ?></b><?= $d ?></span></a><?php endforeach ?></div><?php endforeach ?></div>
+            <a href="./#<?= $u ?>" data-img="<?= $im ?>" data-tx="<?= h($tx) ?>"><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="<?= $ic ?>"/></svg></i><span><b><?= $t ?><?= $new ? ' <em>New</em>' : '' ?></b><?= $d ?></span></a><?php endforeach ?></div><?php endforeach ?></div>
             <div class="mcard" id="mcard" aria-hidden="true"><img src="assets/img/guests.webp" alt="" loading="lazy"><div><b>Selfie photo search</b><p>One selfie shows a guest every photo they are in.</p></div></div></div></div>
         <?php foreach (array_slice(SITE_NAV, 1, null, true) as $u => $t): ?><a href="<?= $u ?>"<?= $u === $here ? ' aria-current="page"' : '' ?>><?= $t ?></a><?php endforeach ?>
       </div>
-      <span class="acts"><?php if ($in): ?><a class="b dark" href="app.html#/login">My galleries</a><?php else: ?><a class="login" href="app.html#/login">Log in</a><a class="b dark" href="app.html#/register">Create account</a><?php endif ?></span>
+      <span class="acts"><?php if ($in): ?><a class="b dark" href="app#/login">My galleries</a><?php else: ?><a class="login" href="app#/login">Log in</a><a class="b dark" href="app#/register">Create account</a><?php endif ?></span>
     </nav>
   </div>
 </header>
@@ -125,18 +125,18 @@ function page_foot(): void {
 <footer class="foot">
   <div class="in">
     <div class="who">
-      <a class="brand" href="index.php"><img src="assets/icon.svg?v=<?= SITE_V ?>" alt="" width="36" height="36"><?= h(site_name()) ?></a>
+      <a class="brand" href="./"><img src="assets/icon.svg?v=<?= SITE_V ?>" alt="" width="36" height="36"><?= h(site_name()) ?></a>
       <p>Unlimited photo and video storage for studios. Store, share, select and download.</p>
       <?php if (biz_name() !== site_name()): ?><p>A service by <?= h(biz_name()) ?></p><?php endif ?>
     </div>
-    <nav aria-label="Website"><h2>Website</h2><a href="index.php">Home</a><?php foreach (SITE_NAV as $u => $t): ?><a href="<?= $u ?>"><?= $t ?></a><?php endforeach ?></nav>
+    <nav aria-label="Website"><h2>Website</h2><a href="./">Home</a><?php foreach (SITE_NAV as $u => $t): ?><a href="<?= $u ?>"><?= $t ?></a><?php endforeach ?></nav>
     <nav aria-label="Policies"><h2>Policies</h2><?php foreach (SITE_LEGAL as $u => $t): ?><a href="<?= $u ?>"><?= h($t) ?></a><?php endforeach ?></nav>
     <div class="reach"><h2>Contact</h2>
       <?php if ($ph): ?><a href="<?= h(tel_url($ph)) ?>"><?= h($ph) ?></a><?php endif ?>
       <?php if ($wa): ?><a href="<?= h($wa) ?>" target="_blank" rel="noopener">Chat on WhatsApp</a><?php endif ?>
       <?php if ($em): ?><a href="mailto:<?= h($em) ?>"><?= h($em) ?></a><?php endif ?>
       <?php if ($ad): ?><p><?= nl2br(h($ad)) ?></p><?php endif ?>
-      <?php if (!$ph && !$wa && !$em): ?><a href="contact.php">Contact us</a><?php endif ?>
+      <?php if (!$ph && !$wa && !$em): ?><a href="contact">Contact us</a><?php endif ?>
     </div>
   </div>
   <div class="in base"><span>© <?= date('Y') ?> <?= h(biz_name()) ?></span><span>Prices in Indian rupees (INR)</span></div>
@@ -167,7 +167,7 @@ function contact_line(): string {
     if ($e = setting('support_email')) $b[] = '<a href="mailto:' . h($e) . '">' . h($e) . '</a>';
     if ($p = public_phone()) $b[] = '<a href="' . h(tel_url($p)) . '">' . h($p) . '</a>';
     if ($w = wa_url()) $b[] = '<a href="' . h($w) . '" target="_blank" rel="noopener">WhatsApp</a>';
-    return $b ? implode(', ', $b) . ' or the <a href="contact.php">contact page</a>' : 'the <a href="contact.php">contact page</a>';
+    return $b ? implode(', ', $b) . ' or the <a href="contact">contact page</a>' : 'the <a href="contact">contact page</a>';
 }
 
 function plan_cards(): void {
@@ -184,7 +184,7 @@ function plan_cards(): void {
         echo '<p class="amt">' . money($pr) . '<small> for ' . ($days === 30 ? '30 days' : ($year ? '1 year' : "$days days")) . '</small></p>';
         echo '<p class="note">' . ($save > 0 ? money($save) . ' less than 12 monthly payments.' : ($p['description'] ? h($p['description']) : 'Pay only for the month you need.')) . '</p>';
         echo '<ul class="inc"><li>Unlimited photos</li><li>Unlimited videos</li><li>Unlimited galleries and folders</li><li>Client selection and downloads</li><li>Selfie photo search</li></ul>';
-        echo '<a class="b ' . ($year ? 'sun' : 'line') . '" href="app.html#/register">Choose ' . ($year ? 'yearly' : ($days === 30 ? 'monthly' : 'this plan')) . '</a></div>';
+        echo '<a class="b ' . ($year ? 'sun' : 'line') . '" href="app#/register">Choose ' . ($year ? 'yearly' : ($days === 30 ? 'monthly' : 'this plan')) . '</a></div>';
     }
     echo '</div>';
 }

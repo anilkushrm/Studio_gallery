@@ -1,6 +1,19 @@
 Options -Indexes
 DirectoryIndex index.php index.html
 ErrorDocument 404 /404.php
+# Clean addresses: /app, /share, /pricing ... instead of app.html, share.html, pricing.php. Old links move to the new address.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
+  RewriteCond %{THE_REQUEST} "^\S+\s((?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/)(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)\.(?:html|php)[?\s]"
+  RewriteRule ^ %1%2 [R=301,L]
+  RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
+  RewriteCond %{THE_REQUEST} "^\S+\s((?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/)index\.php[?\s]"
+  RewriteRule ^ %1 [R=301,L]
+  RewriteRule ^(app|admin|share)$ $1.html [L]
+  RewriteRule ^(pricing|about|contact|terms|privacy|refund|shipping)$ $1.php [L]
+  RewriteRule ^sitemap\.xml$ sitemap.php [L]
+</IfModule>
 # robots.txt must stay readable for search engines; every other .txt stays blocked
 <FilesMatch "^(?!robots\.txt$).*\.(sqlite|txt|part|log)$">
   Require all denied

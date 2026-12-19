@@ -4,7 +4,7 @@ T="$(cd "$(dirname "$0")" && pwd)"; W="$T/.preview"
 pkill -f "php -S 127.0.0.1:3400" 2>/dev/null; mkdir -p "$W";
 rm -rf "$W/php"; mkdir -p "$W/php"; cp -R "$T/../studio_gallery" "$W/php/"
 curl -s "https://studiogallery.aiphotoflow.in/api.php?r=me" > "$W/me.json"; curl -s "https://studiogallery.aiphotoflow.in/api.php?r=plans" > "$W/plans.json"
-(cd "$W/php/studio_gallery" && nohup php -S 127.0.0.1:3400 > "$W/php.log" 2>&1 &)
+(cd "$W/php/studio_gallery" && nohup php -S 127.0.0.1:3400 "$T/router.php" > "$W/php.log" 2>&1 &)
 sleep 1; curl -s "http://127.0.0.1:3400/index.php" > /dev/null
 python3 - "$W" <<'PY'
 import json,sqlite3,sys

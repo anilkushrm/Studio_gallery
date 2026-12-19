@@ -3,4 +3,4 @@ User-agent: *
 Allow: /
 Disallow: /api.php
 
-Sitemap: https://studiogallery.aiphotoflow.in/sitemap.php
+Sitemap: https://studiogallery.aiphotoflow.in/sitemap.xml

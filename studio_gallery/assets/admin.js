@@ -42,8 +42,8 @@
     const t = (k, l) => ['#' + k, l, tab === k];
     $app.innerHTML = SG.header({ site: site.name, home: '#overview', user: me, chip: '<span class="chip gray hide-sm">Admin</span>',
       links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('settings', 'Settings')],
-      menu: [['app.html#/dashboard', 'My galleries'], ['index.php', 'Open website']] }) + `<main class="wrap">${body}</main>`;
-    document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = 'admin.html'; };
+      menu: [['app#/dashboard', 'My galleries'], ['./', 'Open website']] }) + `<main class="wrap">${body}</main>`;
+    document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = 'admin'; };
   }
 
   // ------------------------------------------------------------------ setup / login
@@ -103,7 +103,7 @@
       </div>
       ${j.expiring.length ? `<section class="panel"><h4>⚠️ Plans ending in the next 5 days</h4><div class="tbl-wrap"><table class="tbl"><tbody>
         ${j.expiring.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="sub2">${esc(x.email)}</div></td><td>${esc(x.plan_name || 'Plan')}</td><td>Ends ${SG.date(x.plan_expires_at)}</td>
-          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin\.html$/, '')}app.html#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
+          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin(\.html)?$/, '')}app#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
         </tbody></table></div></section>` : ''}
       <section class="panel"><h4>Storage</h4><p>${site.smug_connected ? `<span class="chip ok"><span class="dot"></span>SmugMug connected</span> as <b>${esc(j.smug_nick)}</b> · files go to the folder <b>Studio Gallery</b>` : '<span class="chip wait">Not connected</span>'}</p></section>`);
   }

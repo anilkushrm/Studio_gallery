@@ -46,7 +46,7 @@
     SG.footer(state.site, true);
     return SG.header({ site: state.site.name, home: '#/dashboard', user: u, chip: planChip,
       links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/plan', 'Plan', active === 'p']],
-      menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin.html', 'Admin panel']] : []), ['index.php', 'Open website']],
+      menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin', 'Admin panel']] : []), ['./', 'Open website']],
     }) + (active === 'p' ? '' : expiryBanner());
   }
   // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
@@ -79,7 +79,7 @@
     const reg = mode === 'register';
     SG.footer(state.site, false);
     $app.innerHTML = `<div class="auth">
-      <div class="auth-hero"><a class="logo light" href="index.php"><i></i>${esc(state.site.name)}</a>
+      <div class="auth-hero"><a class="logo light" href="./"><i></i>${esc(state.site.name)}</a>
         <div><h2>Your photos &amp; videos, safely stored and easy to share.</h2>
         <p>Unlimited cloud storage. Download any time, and let your clients view, select and download their photos online.</p>
         <div class="feat"><span>☁ Unlimited storage</span><span>⬇ Download</span><span>♥ Client selection</span></div></div></div>
@@ -99,8 +99,8 @@
         </form>
         ${reg ? '' : '<p class="note"><a href="#" id="forgot">Forgot password?</a></p>'}
         <p class="note">${reg ? 'Already have an account? <a href="#/login">Log in</a>' : 'New here? <a href="#/register">Create an account</a>'}</p>
-        ${reg ? '<p class="note">By creating an account you agree to the <a href="terms.php">Terms</a> and <a href="privacy.php">Privacy Policy</a>.</p>' : ''}
-        <p class="legal"><a href="index.php">Home</a><a href="terms.php">Terms</a><a href="privacy.php">Privacy</a><a href="refund.php">Refunds</a><a href="contact.php">Contact</a></p>
+        ${reg ? '<p class="note">By creating an account you agree to the <a href="terms">Terms</a> and <a href="privacy">Privacy Policy</a>.</p>' : ''}
+        <p class="legal"><a href="./">Home</a><a href="terms">Terms</a><a href="privacy">Privacy</a><a href="refund">Refunds</a><a href="contact">Contact</a></p>
       </div></div></div>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
@@ -199,8 +199,8 @@
     state.user = j.user;
     if (galleryShownId !== id) { galleryShownId = id; galleryFolder = null; pickMode = false; picked.clear(); }
     const g = j.gallery, media = j.media, folders = j.folders;
-    if (galleryFolder && !folders.some((f) => f.name === galleryFolder)) galleryFolder = null;
-    const inScope = media.filter((m) => galleryFolder === null || m.folder === galleryFolder);
+    if (galleryFolder && !folders.some((f) => SG.inFolder(f.name, galleryFolder))) galleryFolder = null;
+    const inScope = media.filter((m) => SG.inFolder(m.folder, galleryFolder));
     const ready = (m) => m.state === 'ready';
     const photos = inScope.filter((m) => !m.is_video).length, videos = inScope.length - photos;
     const selected = media.filter((m) => m.selected && ready(m));
@@ -211,12 +211,10 @@
     const tab = (k, label, c) => `<a href="#" class="tab ${galleryFilter === k ? 'on' : ''}" data-f="${k}">${label} (${n(c)})</a>`;
     const canUpload = state.user.plan_active;
     const shareMsg = `Your photos from "${g.title}" are ready. View, select${g.allow_download ? ' and download' : ''} here: ${j.share_url}`;
-    const unfiled = media.filter((m) => m.folder === '').length;
     const target = galleryFolder || '';
     const targetLabel = target ? '📁 ' + esc(target) : 'Main gallery (no folder)';
     const sending = media.filter((m) => m.state === 'uploading').length;
     for (const pid of [...picked]) if (!media.some((m) => m.id === pid)) picked.delete(pid);
-    const fchip = (val, label, count, extra = '') => `<a href="#" class="fchip ${(val === ALL ? galleryFolder === null : galleryFolder === val) ? 'on' : ''}" data-folder="${esc(val)}" ${extra}>${label} <i>${n(count)}</i></a>`;
     const tileHtml = (m) => {
       const oi = openable.indexOf(m);
       const status = m.state === 'uploading' ? '<div class="tstate">☁️ Saving to cloud…</div>'
@@ -226,7 +224,7 @@
           ${m.is_video ? '<span class="play">▶</span><span class="vbadge">VIDEO</span>' : ''}${status}
           ${pickMode ? `<span class="pick">${picked.has(m.id) ? '✓' : ''}</span>` : `<button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" title="Select for print">♥</button>`}
           ${pickMode ? '' : `<div class="hov">${oi >= 0 ? `<a href="#" data-open="${oi}">View</a><a href="api.php?r=download&id=${m.id}">⬇</a>` : ''}<button data-move="${m.id}" title="Move to folder">📁 Move</button>${m.is_video || !ready(m) ? '' : `<button data-cover="${m.id}" title="Use as the gallery cover">${g.cover_media === m.id ? '✓ Cover' : 'Cover'}</button>`}<button class="danger" data-del="${m.id}">Delete</button></div>`}
-          <div class="fname">${esc(m.file_name)}${galleryFolder === null && m.folder ? ' · 📁 ' + esc(m.folder) : ''}</div></div>`;
+          <div class="fname">${esc(m.file_name)}${m.folder && m.folder !== galleryFolder ? ' · 📁 ' + esc(m.folder) : ''}</div></div>`;
     };
 
     $app.innerHTML = nav('g') + `<main class="wrap">
@@ -265,14 +263,11 @@
         <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ Names list (.txt)</a>
         <button class="btn sm gold" id="dlSel" ${selected.length ? '' : 'disabled'}>⬇ Download all selected</button>
       </section>
-      <div class="folders" id="folders">
-        ${fchip(ALL, '🗂 All files', media.length)}
-        ${folders.length ? fchip('', '🏠 Main (no folder)', unfiled, 'data-drop="1"') : ''}
-        ${folders.map((f) => fchip(f.name, '📁 ' + esc(f.name), f.count, 'data-drop="1"')).join('')}
-        <button class="fchip add" id="newFolder">＋ New folder</button>
-        ${galleryFolder ? '<span class="sp"></span><button class="btn sm" id="renFolder">Rename folder</button><button class="btn sm danger-outline" id="delFolder">Delete folder</button>' : ''}
+      <div id="folders">${SG.folderBar({ media, names: folders.map((f) => f.name), cur: galleryFolder, all: ALL, allLabel: 'All files', mainLabel: 'Main (no folder)', thumb: (m) => (ready(m) ? `api.php?r=thumb&id=${m.id}` : ''),
+        add: '<button class="fcard add" id="newFolder"><b>＋ New folder</b></button>' })}
+        ${galleryFolder ? `<div class="btnrow fact"><button class="btn sm" id="renFolder">Rename folder</button>${folders.some((f) => f.name === galleryFolder) ? '<button class="btn sm danger-outline" id="delFolder">Delete folder</button>' : ''}</div>` : ''}
       </div>
-      ${folders.length && !pickMode ? '<p class="muted small" style="margin:-6px 0 12px">Tip: drag photos onto a folder above to move them, or use “☑ Select” to move many at once.</p>' : ''}
+      ${folders.length && !pickMode ? '<p class="muted small" style="margin:0 0 12px">Tip: drag photos onto a folder above to move them, or use “☑ Select” to move many at once.</p>' : ''}
       <div class="tabs">${tab('all', 'All', inScope.length)}${tab('photos', 'Photos', photos)}${tab('videos', 'Videos', videos)}${tab('selected', '♥ Selected', scopeSel.length)}
         <div class="sp"></div>${inScope.length ? `<button class="btn sm ${pickMode ? 'pri' : ''}" id="pickBtn">${pickMode ? 'Done' : '☑ Select'}</button>` : ''}</div>
       ${pickMode ? `<div class="pickbar"><b>${n(picked.size)} chosen</b><button class="btn sm" id="pickAll">Choose all shown</button><button class="btn sm" id="pickNone">Clear</button><span class="sp"></span>
@@ -285,7 +280,7 @@
     const $ = (s) => document.getElementById(s);
     const rerender = () => renderGallery(id);
     document.querySelectorAll('[data-f]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); galleryFilter = a.dataset.f; rerender(); }));
-    document.querySelectorAll('.fchip[data-folder]').forEach((a) => a.addEventListener('click', (e) => {
+    document.querySelectorAll('[data-folder]').forEach((a) => a.addEventListener('click', (e) => {
       e.preventDefault(); galleryFolder = a.dataset.folder === ALL ? null : a.dataset.folder; galleryFilter = 'all'; rerender();
     }));
     $('copy').onclick = () => SG.copy(j.share_url);
@@ -318,7 +313,7 @@
     $('newFolder').onclick = () => askName('New folder', '', async (name) => { const r = await api('folder_create', { gallery: id, name }); galleryFolder = r.name; galleryFilter = 'all'; toast('Folder created — upload or drag photos into it'); rerender(); });
     $('renFolder') && ($('renFolder').onclick = () => askName('Rename folder', galleryFolder, async (to) => { const r = await api('folder_rename', { gallery: id, name: galleryFolder, to }); galleryFolder = r.name; rerender(); }));
     $('delFolder') && ($('delFolder').onclick = async () => {
-      if (!confirm(`Delete folder “${galleryFolder}”? Its files are NOT deleted — they move back to the main gallery.`)) return;
+      if (!confirm(`Delete folder “${galleryFolder}”? Its files are NOT deleted — they move back to the main gallery.${folders.some((f) => f.name.startsWith(galleryFolder + ' / ')) ? ' Folders inside it stay as they are.' : ''}`)) return;
       try { await api('folder_delete', { gallery: id, name: galleryFolder }); galleryFolder = null; toast('Folder removed, files kept'); rerender(); } catch (err) { toast(err.message, true); }
     });
     const moveTo = async (ids, folder) => {
@@ -367,7 +362,7 @@
       });
       grid.addEventListener('dragend', () => document.body.classList.remove('dragging-media'));
     }
-    document.querySelectorAll('.fchip[data-drop]').forEach((c) => {
+    document.querySelectorAll('[data-drop]').forEach((c) => {
       c.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('application/x-sg-media')) { e.preventDefault(); c.classList.add('over'); } });
       c.addEventListener('dragleave', () => c.classList.remove('over'));
       c.addEventListener('drop', (e) => {
@@ -383,7 +378,7 @@
       if (sel) {
         try { await api('owner_toggle', { id: Number(sel.dataset.sel) }); rerender(); } catch (err) { toast(err.message, true); }
       } else if (cv) {
-        try { await api('gallery_cover', { id, mid: Number(cv.dataset.cover) }); toast('Cover photo set'); rerender(); } catch (err) { toast(err.message, true); }
+        try { await api('gallery_cover', { id, mid: Number(cv.dataset.cover) }); toast(state.user.studio.poster ? 'Cover photo set. Client links show your studio poster.' : 'Cover photo set'); rerender(); } catch (err) { toast(err.message, true); }
       } else if (mv) {
         chooseFolder([Number(mv.dataset.move)]);
       } else if (del) {
@@ -785,6 +780,12 @@
         <p class="hint">To change your login email, please contact the admin.</p>
         <label for="pLogo">Studio logo or photo (JPG, PNG or WEBP, up to 2 MB)</label><div class="logorow">${st.logo ? `<img src="api.php?r=studio_logo&v=${st.logo}" alt="Your logo">` : ''}<input id="pLogo" type="file" name="logo" accept="image/png,image/jpeg,image/webp"></div>
         ${st.logo ? '<label class="switch"><input type="checkbox" name="remove_logo" value="1"> Remove this logo</label>' : ''}</section>
+      <section class="panel"><h4>Your poster</h4>
+        <p class="sub">Shown at the top of every client link. A wide poster looks best, for example 1920 × 700. The whole poster is shown, nothing is cut.</p>
+        <div id="pposter"></div>
+        <label for="pPoster">Choose poster (JPG, PNG or WEBP)</label><input id="pPoster" type="file" name="poster" accept="image/png,image/jpeg,image/webp">
+        ${st.poster ? '<label class="switch"><input type="checkbox" name="remove_poster" value="1"> Remove this poster</label>' : ''}
+        <div class="row-end"><button class="btn pri">Save poster</button></div></section>
       <section class="panel"><h4>What clients see on your links</h4>
         <div class="pcard" id="pcard" aria-live="polite"></div>
         <label class="switch"><input type="checkbox" name="show_email" value="1" ${st.show_email ? 'checked' : ''}> Show my email</label>
@@ -801,7 +802,10 @@
     bindNav();
     const cp = document.getElementById('cp');
     const sf = document.getElementById('sf');
-    sf.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(sf.querySelector('.pri'), () => api('studio_save', new FormData(sf))); toast(r.message); renderAccount(); } catch (err) { toast(err.message, true); } });
+    sf.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(e.submitter || sf.querySelector('.pri'), async () => {
+      const d = new FormData(sf), p = sf.elements.poster.files[0];
+      if (p) d.set('poster', await SG.shrink(p, 2000)); return api('studio_save', d);
+    }); toast(r.message); renderAccount(); } catch (err) { toast(err.message, true); } });
     // Live copy of the card on the client page
     let logoUrl = st.logo ? 'api.php?r=studio_logo&v=' + st.logo : '';
     const card = () => {
@@ -810,6 +814,14 @@
       const src = f.remove_logo?.checked && !f.logo.files.length ? '' : logoUrl;
       document.getElementById('pcard').innerHTML = `${src ? `<img src="${esc(src)}" alt="">` : `<span class="savatar">${esc(SG.initials(studio || name))}</span>`}<div><b>${esc(studio || name)}</b>${bits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>`;
     };
+    let posterUrl = st.poster ? 'api.php?r=studio_poster&v=' + st.poster : '';
+    const poster = () => {
+      const f = sf.elements, src = f.remove_poster?.checked && !f.poster.files.length ? '' : posterUrl;
+      document.getElementById('pposter').innerHTML = src ? `<div class="cposter"><img src="${esc(src)}" alt=""><img src="${esc(src)}" alt="Your poster"></div>` : '<div class="noposter">No poster yet</div>';
+    };
+    sf.elements.poster.addEventListener('change', () => { const f = sf.elements.poster.files[0]; posterUrl = f ? URL.createObjectURL(f) : st.poster ? 'api.php?r=studio_poster&v=' + st.poster : ''; poster(); });
+    sf.elements.remove_poster?.addEventListener('change', poster);
+    poster();
     sf.addEventListener('input', card);
     sf.elements.logo.addEventListener('change', () => { const f = sf.elements.logo.files[0]; logoUrl = f ? URL.createObjectURL(f) : st.logo ? 'api.php?r=studio_logo&v=' + st.logo : ''; card(); });
     card();
