@@ -321,3 +321,13 @@ textarea{resize:vertical}
 @media(max-width:1180px){.nav .chip.ok{display:none}}
 @media(max-width:1000px){.burger{display:block}.nav-bar{padding:0 8px 0 14px;min-height:60px}.nav-in{display:none;position:absolute;left:0;right:0;top:calc(100% + 8px);background:#fff;border:1px solid var(--line);border-radius:20px;padding:12px;box-shadow:0 30px 50px -20px rgba(59,10,29,.5)}.nav-bar.open .nav-in{display:block}.links{flex-direction:column;gap:0}.links a{font-size:17px;padding:13px 14px;border-radius:12px}.nav-r{display:block;margin-top:8px;border-top:1px solid var(--line);padding-top:8px}.nav .chip{margin:6px 12px}.nav .chip.ok{display:inline-flex!important}.acct-btn{display:none}.acct-menu{position:static;visibility:visible;opacity:1;width:auto;border:0;box-shadow:none;padding:0}.acct-menu a,.acct-menu button{font-size:17px;padding:12px 14px}}
 @media(max-width:760px){.foot-in{flex-direction:column;align-items:flex-start}#foot nav{margin:0}}
+
+/* Studio profile on client links and in My profile */
+.savatar{width:54px;height:54px;flex:none;border-radius:50%;background:var(--wine);color:#fff!important;display:grid;place-items:center;font-weight:700;font-size:19px}
+.cby{display:flex;align-items:center;gap:12px;margin-bottom:14px}.cby .slogo{margin:0}.cby b{display:block;font-size:18px;line-height:1.3}.cby span:not(.savatar){font-size:14px;opacity:.9}.cby .savatar{border:2px solid rgba(255,255,255,.75)}
+.cwho{min-width:0}.cwho span,.cwho a{display:block;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}.cwho a{text-decoration:none}.cwho a:hover{text-decoration:underline}
+.pcard{display:flex;align-items:center;gap:14px;padding:16px;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;background:#fdf6f7}.pcard>img{max-height:56px;max-width:140px;object-fit:contain}.pcard>div{min-width:0}.pcard b{display:block;font-size:17px;overflow-wrap:anywhere}.pcard div span{display:block;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+@media(max-width:700px){.cwho{flex:1 1 60%}}
+#sf .switch{display:flex;width:fit-content;margin:10px 0}
+.cby{text-shadow:0 1px 8px rgba(0,0,0,.6)}.cby .savatar{text-shadow:none}
+@media(max-width:700px){.cwho{flex:1 1 100%}.cfoot:has(.savatar) .cwho{flex:1 1 60%}.ccover .sh{background:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.75))}}

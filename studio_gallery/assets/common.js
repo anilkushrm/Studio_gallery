@@ -43,6 +43,8 @@ const SG = {
 };
 
 // Header and footer of the studio account and the admin panel (same look as the public website)
+// Two letters for a studio without a logo
+SG.initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase() || '?';
 SG.header = function ({ site, home, links, chip = '', user, menu }) {
   const e = SG.esc;
   return `<header class="nav"><div class="nav-bar">

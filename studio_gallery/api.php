@@ -58,8 +58,8 @@ function route_register(): void {
     $st->execute([$email]);
     if ($st->fetchColumn()) fail('An account with this email already exists. Please log in.');
     $trial = max(0, (int)setting('trial_days', '0'));
-    db()->prepare('INSERT INTO users (email, name, phone, pass_hash, created_at, last_login_at, plan_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        ->execute([$email, $name, $phone, password_hash($pass, PASSWORD_DEFAULT), time(), time(), $trial ? time() + $trial * 86400 : 0]);
+    db()->prepare('INSERT INTO users (email, name, phone, pass_hash, created_at, last_login_at, plan_expires_at, studio_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$email, $name, $phone, password_hash($pass, PASSWORD_DEFAULT), time(), time(), $trial ? time() + $trial * 86400 : 0, str_in('studio_name', 60)]);
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)db()->lastInsertId();
     out(['user' => public_user(current_user_fresh())]);
@@ -128,33 +128,30 @@ function route_change_password(): void {
     out(['message' => 'Password changed.']);
 }
 
-function route_update_profile(): void {
-    $u = require_user();
-    $name = str_in('name', 80);
-    $phone = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
-    if ($name === '') fail('Name is required.');
-    db()->prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?')->execute([$name, $phone, $u['id']]);
-    out(['message' => 'Profile saved.']);
-}
-
 // ----------------------------------------------------------------- studio branding + enquiries
 
-/** Name, logo and contacts a client sees on the studio's galleries. */
+/** My profile: the account's own name and mobile, plus the studio name, logo and contacts a client sees on its galleries. */
 function route_studio_save(): void {
     $u = require_user();
+    $name = str_in('name', 80);
+    if ($name === '') fail('Please enter your name.');
+    $mobile = preg_replace('/[^0-9+]/', '', str_in('phone', 20));
+    $md = strlen(preg_replace('/\D/', '', $mobile));
+    // An account without a number (the admin) may stay without one
+    if (($mobile !== '' || (string)$u['phone'] !== '') && ($md < 10 || $md > 15)) fail('Please enter a valid mobile number.');
     $phone = preg_replace('/[^0-9+]/', '', str_in('studio_phone', 20));
     $digits = strlen(preg_replace('/\D/', '', $phone));
-    if ($phone !== '' && ($digits < 10 || $digits > 15)) fail('Please enter a full WhatsApp number (10 digits).');
+    if ($phone !== '' && ($digits < 10 || $digits > 15)) fail('Please enter the full number for clients (10 digits).');
     $insta = preg_replace('#^(https?://)?(www\.)?instagram\.com/|^@#i', '', str_in('studio_insta', 120));
     $insta = preg_replace('#[/?].*$#', '', $insta);
     if ($insta !== '' && !preg_match('/^[A-Za-z0-9._]{1,30}$/', $insta)) fail('Please check the Instagram name.');
     $logo = save_image_upload('logo', 'studio_logos', 'u' . $u['id'], 2 * 1048576);
     $old = (string)$u['studio_logo'];
     $keep = $logo !== '' ? $logo : (int_in('remove_logo') ? '' : $old);
-    db()->prepare('UPDATE users SET studio_name = ?, studio_phone = ?, studio_insta = ?, studio_logo = ?, enquiry_on = ? WHERE id = ?')
-        ->execute([str_in('studio_name', 60), $phone, $insta, $keep, int_in('enquiry_on') ? 1 : 0, $u['id']]);
+    db()->prepare('UPDATE users SET name = ?, phone = ?, studio_name = ?, studio_phone = ?, studio_insta = ?, studio_logo = ?, enquiry_on = ?, show_email = ?, show_phone = ? WHERE id = ?')
+        ->execute([$name, $mobile, str_in('studio_name', 60), $phone, $insta, $keep, int_in('enquiry_on') ? 1 : 0, int_in('show_email') ? 1 : 0, int_in('show_phone') ? 1 : 0, $u['id']]);
     if ($old !== '' && $old !== $keep) @unlink(sg_data_dir() . '/' . $old);
-    out(['message' => 'Studio details saved.']);
+    out(['message' => 'Profile saved. Your client links are updated.']);
 }
 
 /** Logo: the studio itself, or a client with a working gallery link. */
@@ -853,7 +850,7 @@ function owner_service_on(int $ownerId): bool {
 
 function route_share(): void {
     $g = gallery_by_token();
-    $owner = db()->prepare('SELECT name, studio_name, studio_phone, studio_insta, studio_logo, enquiry_on FROM users WHERE id = ?');
+    $owner = db()->prepare('SELECT name, email, phone, studio_name, studio_phone, studio_insta, studio_logo, enquiry_on, show_email, show_phone FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
     $o = $owner->fetch();
     $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, m.size, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
@@ -863,7 +860,8 @@ function route_share(): void {
             'face_search' => (int)$g['face_search'] === 1 && face_stats((int)$g['id'])['faces'] > 0],
         'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder'], 'size' => (int)$m['size']], $st->fetchAll()),
         'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
-        'studio' => ['phone' => $o['studio_phone'], 'insta' => $o['studio_insta'], 'logo' => $o['studio_logo'] !== '', 'enquiry' => (int)$o['enquiry_on'] === 1],
+        'studio' => ['person' => $o['studio_name'] !== '' && $o['studio_name'] !== $o['name'] ? $o['name'] : '', 'email' => (int)$o['show_email'] === 1 ? $o['email'] : '',
+            'phone' => (int)$o['show_phone'] === 1 ? ($o['studio_phone'] ?: $o['phone']) : '', 'insta' => $o['studio_insta'], 'logo' => $o['studio_logo'] !== '', 'enquiry' => (int)$o['enquiry_on'] === 1],
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
     ]);
 }

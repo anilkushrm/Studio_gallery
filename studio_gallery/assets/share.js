@@ -19,6 +19,7 @@
     const sel = media.filter((m) => m.selected);
     const cover = media.find((m) => m.id === g.cover_media && !m.is_video) || media.find((m) => !m.is_video);
     const st = data.studio, logo = st.logo ? `<img class="slogo" src="api.php?r=studio_logo&t=${encodeURIComponent(token)}" alt="${esc(g.owner)}">` : '';
+    const avatar = `<span class="savatar">${esc(SG.initials(g.owner))}</span>`;
     const wa = SG.waLink(st.phone, `Hello ${g.owner}, I saw your work in the gallery "${g.title}".`);
     const folders = data.folders || [];
     if (folder !== null && !folders.some((f) => f.name === folder)) folder = null;
@@ -30,7 +31,7 @@
     document.title = g.title;
     $app.innerHTML = `
       <div class="ccover">${cover ? `<img src="${q(cover, 'thumb')}" alt=""><img src="${q(cover, 'view')}" alt="" onerror="this.remove()">` : ''}<div class="sh"></div>
-        <div class="ctext">${logo}<p class="kicker">${esc(g.owner || data.site.name)} · YOUR PHOTOS</p><h1>${esc(g.title)}</h1>
+        <div class="ctext"><div class="cby">${logo || avatar}<div><b>${esc(g.owner)}</b>${st.person ? `<span>${esc(st.person)}</span>` : ''}</div></div><h1>${esc(g.title)}</h1>
         <p>${g.locked ? 'Thank you! Your selection has been sent to the studio.' : 'Tap ♥ on the photos you want for print. Your selection is saved automatically.'}${g.allow_download ? ' You can also download your photos.' : ''}</p></div></div>
       <div class="cbar">
         <div class="count"><b>♥ <span id="cnt">${sel.length}</span></b> selected <span class="muted">of ${media.length}</span></div>
@@ -51,9 +52,9 @@
           ${g.allow_download ? `<a class="dl" href="${q(m, 'download')}" title="Download">⬇</a>` : ''}
           <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" ${g.locked ? 'disabled' : ''} aria-label="Select for print">♥</button></div>`).join('')
         : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>
-      ${logo || wa || st.insta || st.enquiry ? `<footer class="cfoot">${logo}<div><b>${esc(g.owner)}</b><span>Photography and video</span></div><div class="sp"></div>
+      <footer class="cfoot">${logo || avatar}<div class="cwho"><b>${esc(g.owner)}</b>${st.person ? `<span>${esc(st.person)}</span>` : ''}${st.email ? `<a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}${st.phone ? `<a href="tel:${esc(st.phone)}">${esc(st.phone)}</a>` : ''}</div><div class="sp"></div>
         ${wa ? `<a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${st.insta ? `<a class="btn" href="https://instagram.com/${esc(st.insta)}" target="_blank" rel="noopener">Instagram</a>` : ''}
-        ${st.enquiry ? '<button class="btn pri" id="enq">Book this studio</button>' : ''}</footer>` : ''}`;
+        ${st.enquiry ? '<button class="btn pri" id="enq">Book this studio</button>' : ''}</footer>`;
     document.getElementById('play')?.addEventListener('click', () => SG.slideshow(shown.map(item), g.title));
     document.getElementById('enq')?.addEventListener('click', enquire);
 

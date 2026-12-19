@@ -46,7 +46,7 @@
     SG.footer(state.site, true);
     return SG.header({ site: state.site.name, home: '#/dashboard', user: u, chip: planChip,
       links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/plan', 'Plan', active === 'p']],
-      menu: [['#/account', 'Account and studio details'], ...(u.role === 'admin' ? [['admin.html', 'Admin panel']] : []), ['index.php', 'Open website']],
+      menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin.html', 'Admin panel']] : []), ['index.php', 'Open website']],
     }) + (active === 'p' ? '' : expiryBanner());
   }
   // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
@@ -90,6 +90,7 @@
         <div id="err"></div>
         <form id="f">
           ${reg ? `<label>Full name</label><input name="name" required maxlength="80" placeholder="e.g. Rahul Verma" autocomplete="name">
+          <label>Studio name</label><input name="studio_name" maxlength="60" placeholder="Shown to your clients" autocomplete="organization">
           <label>Mobile number</label><input name="phone" required inputmode="tel" maxlength="15" placeholder="10-digit mobile" autocomplete="tel">` : ''}
           <label>Email</label><input name="email" type="email" required placeholder="you@example.com" autocomplete="email">
           <label>Password</label><input name="password" type="password" required minlength="6" placeholder="${reg ? 'At least 6 characters' : 'Your password'}" autocomplete="${reg ? 'new-password' : 'current-password'}">
@@ -775,31 +776,43 @@
     await loadMe();
     const u = state.user;
     const st = u.studio;
-    $app.innerHTML = nav('a') + `<main class="wrap narrow"><h1>Account</h1>
-      <section class="panel"><h4>Your studio on client galleries</h4><form id="sf">
-        <label>Studio name</label><input name="studio_name" maxlength="60" value="${esc(st.name)}" placeholder="${esc(u.name)}">
-        <label>Logo (JPG, PNG or WEBP, up to 2 MB)</label><div class="logorow">${st.logo ? `<img src="api.php?r=studio_logo&v=${st.logo}" alt="Your logo">` : ''}<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"></div>
-        ${st.logo ? '<label class="switch"><input type="checkbox" name="remove_logo" value="1"> Remove this logo</label>' : ''}
-        <label>WhatsApp number for clients</label><input name="studio_phone" type="tel" maxlength="20" value="${esc(st.phone)}">
-        <label>Instagram</label><input name="studio_insta" maxlength="120" value="${esc(st.insta)}" placeholder="yourstudio">
-        <label class="switch" style="margin-top:16px"><input type="checkbox" name="enquiry_on" value="1" ${st.enquiry_on ? 'checked' : ''}> Show “Book this studio” in my galleries</label>
-        <div class="row-end"><button class="btn pri">Save studio details</button></div></form></section>
-      <section class="panel"><h4>Profile</h4><form id="pf">
-        <label>Full name</label><input name="name" required maxlength="80" value="${esc(u.name)}">
-        <label>Mobile number</label><input name="phone" maxlength="15" value="${esc(u.phone)}">
-        <label>Email (login)</label><input value="${esc(u.email)}" disabled>
+    $app.innerHTML = nav('a') + `<main class="wrap narrow"><h1>My profile</h1><p class="sub">Change your name, studio name and number here. All your client links update at once.</p>
+      <form id="sf"><section class="panel"><h4>Your details</h4>
+        <label for="pName">Your name</label><input id="pName" name="name" required maxlength="80" autocomplete="name" value="${esc(u.name)}">
+        <label for="pStudio">Studio name</label><input id="pStudio" name="studio_name" maxlength="60" autocomplete="organization" value="${esc(st.name)}" placeholder="${esc(u.name)}">
+        <label for="pPhone">Mobile number</label><input id="pPhone" name="phone" type="tel" maxlength="20" autocomplete="tel" value="${esc(u.phone)}" ${u.phone ? 'required' : ''}>
+        <label for="pEmail">Email (login)</label><input id="pEmail" value="${esc(u.email)}" disabled>
         <p class="hint">To change your login email, please contact the admin.</p>
-        <div class="row-end"><button class="btn pri">Save profile</button></div></form></section>
+        <label for="pLogo">Studio logo or photo (JPG, PNG or WEBP, up to 2 MB)</label><div class="logorow">${st.logo ? `<img src="api.php?r=studio_logo&v=${st.logo}" alt="Your logo">` : ''}<input id="pLogo" type="file" name="logo" accept="image/png,image/jpeg,image/webp"></div>
+        ${st.logo ? '<label class="switch"><input type="checkbox" name="remove_logo" value="1"> Remove this logo</label>' : ''}</section>
+      <section class="panel"><h4>What clients see on your links</h4>
+        <div class="pcard" id="pcard" aria-live="polite"></div>
+        <label class="switch"><input type="checkbox" name="show_email" value="1" ${st.show_email ? 'checked' : ''}> Show my email</label>
+        <label class="switch"><input type="checkbox" name="show_phone" value="1" ${st.show_phone ? 'checked' : ''}> Show my number (with a WhatsApp button)</label>
+        <label class="switch"><input type="checkbox" name="enquiry_on" value="1" ${st.enquiry_on ? 'checked' : ''}> Show “Book this studio”</label>
+        <label for="pAlt">Different number for clients (optional)</label><input id="pAlt" name="studio_phone" type="tel" maxlength="20" value="${esc(st.phone)}" placeholder="Leave empty to use your mobile number">
+        <label for="pInsta">Instagram (optional)</label><input id="pInsta" name="studio_insta" maxlength="120" value="${esc(st.insta)}" placeholder="yourstudio">
+        <div class="row-end"><button class="btn pri">Save profile</button></div></section></form>
       <section class="panel"><h4>Change password</h4><form id="cp">
         <label>Current password</label><input type="password" name="current" required autocomplete="current-password">
         <label>New password</label><input type="password" name="new" required minlength="6" autocomplete="new-password">
         <label>Confirm new password</label><input type="password" name="new2" required minlength="6" autocomplete="new-password">
         <div class="row-end"><button class="btn pri">Change password</button></div></form></section></main>`;
     bindNav();
-    const pf = document.getElementById('pf'), cp = document.getElementById('cp');
+    const cp = document.getElementById('cp');
     const sf = document.getElementById('sf');
     sf.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(sf.querySelector('.pri'), () => api('studio_save', new FormData(sf))); toast(r.message); renderAccount(); } catch (err) { toast(err.message, true); } });
-    pf.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(pf.querySelector('button'), () => api('update_profile', SG.formData(pf))); toast(r.message); await loadMe(); } catch (err) { toast(err.message, true); } });
+    // Live copy of the card on the client page
+    let logoUrl = st.logo ? 'api.php?r=studio_logo&v=' + st.logo : '';
+    const card = () => {
+      const f = sf.elements, name = f.name.value.trim(), studio = f.studio_name.value.trim();
+      const bits = [studio && studio !== name ? name : '', f.show_email.checked ? u.email : '', f.show_phone.checked ? f.studio_phone.value.trim() || f.phone.value.trim() : ''].filter(Boolean);
+      const src = f.remove_logo?.checked && !f.logo.files.length ? '' : logoUrl;
+      document.getElementById('pcard').innerHTML = `${src ? `<img src="${esc(src)}" alt="">` : `<span class="savatar">${esc(SG.initials(studio || name))}</span>`}<div><b>${esc(studio || name)}</b>${bits.map((b) => `<span>${esc(b)}</span>`).join('')}</div>`;
+    };
+    sf.addEventListener('input', card);
+    sf.elements.logo.addEventListener('change', () => { const f = sf.elements.logo.files[0]; logoUrl = f ? URL.createObjectURL(f) : st.logo ? 'api.php?r=studio_logo&v=' + st.logo : ''; card(); });
+    card();
     cp.addEventListener('submit', async (e) => {
       e.preventDefault(); const d = SG.formData(cp);
       if (d.new !== d.new2) return toast('New passwords are not the same.', true);

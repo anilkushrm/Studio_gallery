@@ -150,7 +150,9 @@ function db(): PDO {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     // Studio branding on client galleries, chosen cover photo, enquiries sent from a gallery
-    foreach (["ALTER TABLE users ADD COLUMN studio_name TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_phone TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_insta TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_logo TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN enquiry_on INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN cover_media INTEGER NOT NULL DEFAULT 0'] as $sql) {
+    foreach (["ALTER TABLE users ADD COLUMN studio_name TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_phone TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_insta TEXT NOT NULL DEFAULT ''", "ALTER TABLE users ADD COLUMN studio_logo TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN enquiry_on INTEGER NOT NULL DEFAULT 1', 'ALTER TABLE galleries ADD COLUMN cover_media INTEGER NOT NULL DEFAULT 0',
+        // What clients see: email on; the number only for studios that had already given one for clients
+        'ALTER TABLE users ADD COLUMN show_email INTEGER NOT NULL DEFAULT 1', "ALTER TABLE users ADD COLUMN show_phone INTEGER NOT NULL DEFAULT 0; UPDATE users SET show_phone = 1 WHERE studio_phone != ''"] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
     $pdo->exec('CREATE TABLE IF NOT EXISTS enquiries (
@@ -352,7 +354,7 @@ function require_plan(array $u): void {
 function public_user(array $u): array {
     return [
         'id' => (int)$u['id'], 'name' => $u['name'], 'email' => $u['email'], 'phone' => $u['phone'], 'role' => $u['role'],
-        'studio' => ['name' => $u['studio_name'], 'phone' => $u['studio_phone'], 'insta' => $u['studio_insta'], 'logo' => $u['studio_logo'] !== '' ? substr(md5($u['studio_logo']), 0, 8) : '', 'enquiry_on' => (int)$u['enquiry_on'] === 1],
+        'studio' => ['name' => $u['studio_name'], 'phone' => $u['studio_phone'], 'insta' => $u['studio_insta'], 'logo' => $u['studio_logo'] !== '' ? substr(md5($u['studio_logo']), 0, 8) : '', 'enquiry_on' => (int)$u['enquiry_on'] === 1, 'show_email' => (int)$u['show_email'] === 1, 'show_phone' => (int)$u['show_phone'] === 1],
         'new_enquiries' => (int)db()->query('SELECT COUNT(*) FROM enquiries WHERE seen = 0 AND user_id = ' . (int)$u['id'])->fetchColumn(),
         'plan_active' => plan_active($u), 'plan_expires_at' => (int)$u['plan_expires_at'],
         'plan_name' => $u['plan_id'] ? (string)db()->query('SELECT name FROM plans WHERE id = ' . (int)$u['plan_id'])->fetchColumn() : '',
