@@ -69,42 +69,75 @@ SG.lightbox = function (items, start, opts = {}) {
   draw();
 };
 
-// Download many files. Chrome/Edge: into a new folder the user picks (e.g. "Wedding - Selected").
-// Other browsers: one by one into the normal Downloads folder.
+// Download many files.
+// Chrome/Edge on a computer: straight into a new folder the user picks (e.g. "Wedding - Selected"), sub-folders kept.
+// Phones and other browsers: as ZIP files (big downloads are split into parts), very large videos one by one.
 SG.downloadMany = async function (items, folderName) {
+  items = items.filter((it) => it.download);
   if (!items.length) return SG.toast('Nothing to download', true);
+  if (items.length === 1) { const a = document.createElement('a'); a.href = items[0].download; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); return SG.toast('Download started'); }
   const safe = (s) => String(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'file';
-  const box = SG.modal(`<h3>Downloading</h3><p class="sub" id="dlm">Preparing…</p><div class="bar" style="margin-top:14px"><i id="dlb"></i></div>
-    <div class="row-end"><button class="btn" data-close>Hide</button></div>`);
-  const msg = box.querySelector('#dlm'), bar = box.querySelector('#dlb');
-  const show = (done, failed) => { msg.textContent = `${done} of ${items.length} downloaded${failed ? ` · ${failed} failed` : ''}`; bar.style.width = Math.round(((done + failed) / items.length) * 100) + '%'; };
-  let done = 0, failed = 0;
-  if (window.showDirectoryPicker) {
+  // all from one folder: no extra sub-folder inside the download
+  const flat = items.every((it) => (it.folder || '') === (items[0].folder || ''));
+  if (flat) items = items.map((it) => ({ ...it, folder: '' }));
+  if (window.showDirectoryPicker && !/Android|iPhone|iPad/i.test(navigator.userAgent)) {
     let root;
-    try { root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'sg-downloads' }); } catch { box.close(); return; }
+    try { root = await window.showDirectoryPicker({ mode: 'readwrite', id: 'sg-downloads' }); } catch { return; }
+    const box = SG.modal(`<h3>Downloading</h3><p class="sub" id="dlm">Preparing…</p><div class="bar" style="margin-top:14px"><i id="dlb"></i></div>
+      <p class="hint" id="dlf" style="margin-top:10px"></p><div class="row-end"><button class="btn" data-close>Hide</button></div>`);
+    const msg = box.querySelector('#dlm'), bar = box.querySelector('#dlb'), fl = box.querySelector('#dlf');
+    let done = 0; const failed = [];
+    const show = () => { msg.textContent = `${done} of ${items.length} downloaded${failed.length ? ` · ${failed.length} failed` : ''}`; bar.style.width = Math.round(((done + failed.length) / items.length) * 100) + '%'; };
     const dir = await root.getDirectoryHandle(safe(folderName), { create: true });
-    const used = new Set();
+    const dirs = new Map([['', dir]]), used = new Set();
+    const subDir = async (folder) => {
+      if (!dirs.has(folder)) { let d = dir; for (const part of folder.split(' / ')) d = await d.getDirectoryHandle(safe(part), { create: true }); dirs.set(folder, d); }
+      return dirs.get(folder);
+    };
+    const saveOne = async (it) => {
+      const r = await fetch(it.download, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error();
+      // a video that comes back as MP4 keeps an .mp4 name
+      let base = safe(it.file_name);
+      if (it.is_video && /video\/mp4/i.test(r.headers.get('content-type') || '') && !/\.(mp4|m4v)$/i.test(base)) base = base.replace(/\.[^.]{1,5}$/, '') + '.mp4';
+      const folder = it.folder || '';
+      let name = base, k = 1;
+      while (used.has((folder + '/' + name).toLowerCase())) name = base.replace(/(\.[^.]*)?$/, ` (${k++})$1`);
+      used.add((folder + '/' + name).toLowerCase());
+      const d = await subDir(folder);
+      try { const w = await (await d.getFileHandle(name, { create: true })).createWritable(); await r.body.pipeTo(w); }
+      catch (e) { try { await d.removeEntry(name); } catch {} throw e; }
+    };
     for (const it of items) {
-      try {
-        let name = safe(it.file_name), k = 1;
-        while (used.has(name.toLowerCase())) name = safe(it.file_name).replace(/(\.[^.]*)?$/, ` (${k++})$1`);
-        used.add(name.toLowerCase());
-        const r = await fetch(it.download, { credentials: 'same-origin' });
-        if (!r.ok) throw new Error();
-        const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
-        await r.body.pipeTo(w);
-        done++;
-      } catch { failed++; }
-      show(done, failed);
+      fl.textContent = it.file_name;
+      try { await saveOne(it); done++; }
+      catch { try { await saveOne(it); done++; } catch { failed.push(it.file_name); } }   // one retry
+      show();
     }
-    msg.textContent = `Done ✓ ${done} files saved in folder “${safe(folderName)}”${failed ? ` · ${failed} failed (try again)` : ''}`;
-  } else {
-    for (const it of items) {
-      const a = document.createElement('a'); a.href = it.download; a.download = it.file_name || ''; document.body.appendChild(a); a.click(); a.remove();
-      done++; show(done, 0);
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-    msg.textContent = `Done ✓ ${done} files sent to your Downloads folder. (Tip: use Chrome or Edge on a computer to save them in one folder.)`;
+    msg.textContent = `Done ✓ ${done} files saved in folder “${safe(folderName)}”${failed.length ? ` · ${failed.length} failed` : ''}`;
+    fl.textContent = failed.length ? 'Not downloaded (try again): ' + failed.slice(0, 8).join(', ') + (failed.length > 8 ? '…' : '') : '';
+    bar.style.width = '100%';
+    return;
   }
-  bar.style.width = '100%';
+  // ---- ZIP parts
+  const token = new URL(items[0].download, location.href).searchParams.get('t');
+  const PART = 1200 * 1048576, MAXN = 300, guess = (it) => Number(it.size) || (it.is_video ? 150 * 1048576 : 8 * 1048576);
+  const singles = items.filter((it) => guess(it) > PART), rest = items.filter((it) => guess(it) <= PART);
+  const parts = []; let cur = [], curSize = 0;
+  for (const it of rest) {
+    if (cur.length && (curSize + guess(it) > PART || cur.length >= MAXN)) { parts.push({ items: cur, size: curSize }); cur = []; curSize = 0; }
+    cur.push(it); curSize += guess(it);
+  }
+  if (cur.length) parts.push({ items: cur, size: curSize });
+  const zipUrl = (p, i) => 'api.php?r=zip&ids=' + p.items.map((it) => it.id).join(',') + (token ? '&t=' + encodeURIComponent(token) : '')
+    + (flat ? '&flat=1' : '') + '&name=' + encodeURIComponent(safe(folderName) + (parts.length > 1 ? ` - part ${i + 1} of ${parts.length}` : ''));
+  const rows = parts.map((p, i) => `<a class="btn gold dlpart" href="${SG.esc(zipUrl(p, i))}" download>⬇ ${parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'Download ZIP'} · ${p.items.length} files · about ${SG.bytes(p.size)}</a>`)
+    .concat(singles.map((it) => `<a class="btn dlpart" href="${SG.esc(it.download)}" download>⬇ ${SG.esc(it.file_name)} · ${SG.bytes(guess(it))}</a>`));
+  SG.modal(`<h3>Download ${items.length} files</h3>
+    <p class="sub">${rows.length > 1 ? 'This is a big download, so it is split into parts. Tap each button one by one and wait for it to finish.' : 'Your files come as one ZIP file. Open it after the download to see all photos and videos.'}</p>
+    <div class="dlparts">${rows.join('')}</div>
+    <p class="hint" style="margin-top:10px">Keep this page open while downloading. If nothing downloads (for example inside WhatsApp), open this link in Chrome or Safari. On a computer, Chrome or Edge saves the files straight into a folder.</p>
+    <div class="row-end"><button class="btn" data-close>Close</button></div>`, (d) => {
+    d.querySelectorAll('.dlpart').forEach((a) => a.addEventListener('click', () => { a.classList.add('done'); if (!a.textContent.startsWith('✓')) a.textContent = '✓ ' + a.textContent.replace('⬇ ', ''); }));
+  });
 };

@@ -35,8 +35,8 @@
         <div class="seg small"><a href="#" class="${mine ? '' : 'on'}" data-f="all">All</a><a href="#" class="${mine ? 'on' : ''}" data-f="mine">Selected</a></div>
         ${g.face_search ? `<button class="btn sm face-btn" id="findMe">🤳 Find my photos</button>` : ''}
         <div class="sp"></div>
-        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? "this folder" : "all"}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button>` : ''}
-        ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit selection →</button>'}
+        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${folder !== null ? "this folder" : "all"}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button><button class="btn sm mobile-only" id="dlMenu">⬇ Download</button>` : ''}
+        ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit<span class="hide-sm"> selection</span> →</button>'}
       </div>
       ${g.face_search && !faceIds ? `<div class="face-cta"><button class="btn face-btn" data-findme>🤳 Find my photos with a selfie</button></div>` : ''}
       ${faceIds ? `<div class="facebar"><span><b>🤳 Your photos</b> — ${faceIds.length ? `we found you in <b>${faceIds.length}</b> photo${faceIds.length > 1 ? 's' : ''}. Tap ♥ to select them for print.` : 'no matching photos found. Try a clearer selfie with good light.'}</span>
@@ -59,6 +59,24 @@
     const dlAll = document.getElementById('dlAll'), dlSel = document.getElementById('dlSel');
     if (dlAll) dlAll.onclick = () => SG.downloadMany(scope.map(item), folder ? g.title + ' - ' + folder.replace(/ \/ /g, ' - ') : g.title);
     if (dlSel) dlSel.onclick = () => SG.downloadMany(sel.map(item), g.title + ' - Selected');
+    const dlMenu = document.getElementById('dlMenu');
+    if (dlMenu) dlMenu.onclick = () => {
+      const nP = scope.filter((m) => !m.is_video).length, nV = scope.length - nP;
+      SG.modal(`<h3>Download</h3><div class="dlparts">
+        <button class="btn gold" data-d="all">⬇ ${faceIds ? 'My photos' : folder !== null ? 'This folder' : 'Everything'} · ${scope.length} files</button>
+        ${nV && nP ? `<button class="btn" data-d="photos">⬇ Photos only · ${nP}</button><button class="btn" data-d="videos">⬇ Videos only · ${nV}</button>` : ''}
+        <button class="btn" data-d="sel" ${sel.length ? '' : 'disabled'}>♥ Selected photos · ${sel.length}</button></div>
+        <div class="row-end"><button class="btn" data-close>Cancel</button></div>`, (d) => {
+        d.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => {
+          const k = b.dataset.d; d.close();
+          const base = folder ? g.title + ' - ' + folder.replace(/ \/ /g, ' - ') : g.title;
+          if (k === 'sel') SG.downloadMany(sel.map(item), g.title + ' - Selected');
+          else if (k === 'photos') SG.downloadMany(scope.filter((m) => !m.is_video).map(item), base + ' - Photos');
+          else if (k === 'videos') SG.downloadMany(scope.filter((m) => m.is_video).map(item), base + ' - Videos');
+          else SG.downloadMany(scope.map(item), base);
+        });
+      });
+    };
     const sb = document.getElementById('submit');
     if (sb) sb.onclick = submitDialog;
     document.getElementById('grid').addEventListener('click', async (e) => {

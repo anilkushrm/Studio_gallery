@@ -220,50 +220,85 @@ function smug_delete_image(string $albumImageUri): void {
     if (!in_array($code, [200, 204, 404], true)) throw new Exception('Could not delete from SmugMug: ' . smug_error($res, $code));
 }
 
-/** Streams the original file to the browser as a download. Falls back to the largest size. */
-function smug_stream_original(array $m): void {
+/**
+ * Fetches the best copy of a file from SmugMug and hands it over piece by piece.
+ * Photos: the untouched original (ArchivedUri), else the largest size.
+ * Videos: SmugMug's "original" link gives only a still JPG frame, so the real video file (!largestvideo) is used;
+ * anything that comes back as an image for a video is refused.
+ * $onStart(string $contentType, int $length) runs once before the first bytes; $onData(string $bytes) for each piece.
+ * Returns true when the whole file was passed on.
+ */
+function smug_fetch_original(array $m, callable $onStart, callable $onData): bool {
+    $isVideo = (bool)$m['is_video'];
     $img = smug_image($m['image_uri']);
-    $fname = $m['file_name'];
-    $ascii = preg_replace('/[^\x20-\x7E]|"/', '_', $fname);
-    $sendHeaders = function ($ch, $line) use ($fname, $ascii) {
-        if (preg_match('/^(Content-Type|Content-Length):/i', $line)) header(trim($line));
-        return strlen($line);
-    };
-    $try = function (string $url, bool $signed) use ($sendHeaders, $fname, $ascii) {
+    $cands = [];   // [url, signed]
+    if ($isVideo) {
+        $v = smug_largest_url($m['image_uri'], true);
+        if ($v !== '') $cands[] = [$v, false];
+        if ($img && !empty($img['ArchivedUri'])) $cands[] = [$img['ArchivedUri'], true];
+    } else {
+        if ($img && !empty($img['ArchivedUri'])) $cands[] = [$img['ArchivedUri'], true];
+        $l = smug_largest_url($m['image_uri'], false);
+        if ($l !== '') $cands[] = [$l, false];
+    }
+    foreach ($cands as [$url, $signed]) {
+        $started = false; $refused = false; $ctype = ''; $len = -1;
         $ch = curl_init($url);
-        $started = false;
         curl_setopt_array($ch, [
-            CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 0, CURLOPT_CONNECTTIMEOUT => 20,
+            CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 0, CURLOPT_CONNECTTIMEOUT => 20, CURLOPT_LOW_SPEED_LIMIT => 1, CURLOPT_LOW_SPEED_TIME => 60,
             CURLOPT_HTTPHEADER => $signed ? ['Authorization: ' . smug_oauth_header('GET', $url)] : [],
-            CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$started, $sendHeaders) {
-                $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                if ($code === 200) $sendHeaders($ch, $line);
+            CURLOPT_HEADERFUNCTION => function ($ch, $line) use (&$ctype, &$len) {
+                if (stripos($line, 'HTTP/') === 0) { $ctype = ''; $len = -1; }   // new response (after a redirect)
+                elseif (preg_match('/^Content-Type:\s*([^;\r\n]+)/i', $line, $mm)) $ctype = strtolower(trim($mm[1]));
+                elseif (preg_match('/^Content-Length:\s*(\d+)/i', $line, $mm)) $len = (int)$mm[1];
                 return strlen($line);
             },
-            CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$started, $fname, $ascii) {
-                if ((int)curl_getinfo($ch, CURLINFO_HTTP_CODE) !== 200) return -1;
+            CURLOPT_WRITEFUNCTION => function ($ch, $data) use (&$started, &$refused, &$ctype, &$len, $isVideo, $onStart, $onData) {
                 if (!$started) {
+                    $bad = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE) !== 200
+                        || strpos($ctype, 'text/') === 0 || strpos($ctype, 'json') !== false
+                        || ($isVideo && strpos($ctype, 'image/') === 0);
+                    if ($bad) { $refused = true; return -1; }
                     $started = true;
-                    header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($fname));
+                    $onStart($ctype, $len);
                 }
-                echo $data;
-                flush();
+                $onData($data);
                 return strlen($data);
             },
         ]);
-        curl_exec($ch);
+        $ok = curl_exec($ch);
         if (PHP_VERSION_ID < 80000) curl_close($ch);
-        return $started;
-    };
+        if ($started) return $ok !== false;   // bytes already went out: cannot switch to another copy now
+    }
+    return false;
+}
+
+/** Download name: a video that SmugMug hands back as MP4 gets an .mp4 name (e.g. clip.mov -> clip.mp4). */
+function smug_download_name(array $m, string $ctype): string {
+    $name = (string)$m['file_name'];
+    if ((bool)$m['is_video'] && $ctype === 'video/mp4' && !preg_match('/\.(mp4|m4v)$/i', $name)) $name = preg_replace('/\.[^.]{1,5}$/', '', $name) . '.mp4';
+    return $name;
+}
+
+/** Streams the best copy of a file to the browser as a download. */
+function smug_stream_original(array $m): void {
     @set_time_limit(0);
+    @ignore_user_abort(false);
     while (ob_get_level()) ob_end_clean();
-    if ($img && !empty($img['ArchivedUri']) && $try($img['ArchivedUri'], true)) exit;
-    $url = smug_largest_url($m['image_uri'], (bool)$m['is_video']);
-    if ($url !== '' && $try($url, false)) exit;
-    header_remove('Content-Type');
-    header_remove('Content-Length');
+    $done = smug_fetch_original($m,
+        function (string $ctype, int $len) use ($m) {
+            $fname = smug_download_name($m, $ctype);
+            $ascii = preg_replace('/[^\x20-\x7E]|"/', '_', $fname);
+            header('Content-Type: ' . ($ctype ?: 'application/octet-stream'));
+            if ($len >= 0) header('Content-Length: ' . $len);
+            header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($fname));
+            header('X-Accel-Buffering: no');
+        },
+        function (string $data) { echo $data; flush(); });
+    if ($done || headers_sent()) exit;
     http_response_code(503);
     header('Content-Type: text/plain; charset=utf-8');
-    echo 'This file is not ready on SmugMug yet (videos take a few minutes to process). Please try again shortly.';
+    echo $m['is_video'] ? 'This video is still being processed by cloud storage (it can take a few minutes after upload). Please try again shortly.'
+        : 'This file is not ready in cloud storage yet. Please try again shortly.';
     exit;
 }

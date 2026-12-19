@@ -290,3 +290,7 @@ textarea{resize:vertical}
 .expbar .wrap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
 .expbar .btn{margin-left:auto}
 .expbar.over{background:#fde8e6;border-color:#f2b8b2;color:#8a2620}
+.dlparts{display:grid;gap:8px;margin-top:14px;max-height:46vh;overflow:auto}
+.dlparts .btn{justify-content:flex-start;text-align:left;white-space:normal}
+.dlparts .btn.done{opacity:.6}
+@media(max-width:700px){.cbar{gap:8px}.cbar .count .muted{display:none}.cbar .btn{white-space:nowrap;padding-left:12px;padding-right:12px}.cbar #submit{flex:1;justify-content:center;min-width:0}.cbar .sp{display:none}}

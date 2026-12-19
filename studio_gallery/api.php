@@ -544,13 +544,16 @@ function media_access(bool $forDownload = false): array {
     $st = db()->prepare('SELECT m.*, g.user_id AS owner_id, g.share_token, g.allow_download, g.show_videos FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE m.id = ?');
     $st->execute([int_in('id')]);
     $m = $st->fetch();
-    $u = current_user();
-    if ($m && $u && ((int)$u['id'] === (int)$m['owner_id'])) return $m;
-    $t = (string)($_GET['t'] ?? '');
-    if ($m && $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)
-        && ((int)$m['show_videos'] === 1 || (int)$m['is_video'] === 0) && owner_service_on((int)$m['owner_id'])) return $m;
+    if ($m && media_allowed($m, current_user(), (string)($_GET['t'] ?? ''), $forDownload)) return $m;
     http_response_code(404);
     exit('Not found');
+}
+
+/** The owner always; a client with the gallery's link token (downloads only if allowed, videos only if shown, plan on). */
+function media_allowed(array $m, ?array $u, string $t, bool $forDownload): bool {
+    if ($u && (int)$u['id'] === (int)$m['owner_id']) return true;
+    return $t !== '' && hash_equals($m['share_token'], $t) && (!$forDownload || (int)$m['allow_download'] === 1)
+        && ((int)$m['show_videos'] === 1 || (int)$m['is_video'] === 0) && owner_service_on((int)$m['owner_id']);
 }
 
 function not_in_cloud_yet(array $m): void {
@@ -592,6 +595,74 @@ function route_download(): void {
     session_write_close();
     not_in_cloud_yet($m);
     smug_stream_original($m);
+}
+
+/**
+ * Many files as one ZIP, streamed (no compression, nothing stored on the server).
+ * Used on phones and in browsers that cannot save straight into a folder. Up to 400 files / about 3.5 GB per ZIP;
+ * the page splits bigger downloads into parts.
+ */
+function route_zip(): void {
+    $ids = array_slice(array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_GET['ids'] ?? '')))))), 0, 400);
+    if (!$ids) fail('Nothing to download.');
+    $u = current_user();
+    $t = (string)($_GET['t'] ?? '');
+    $rows = db()->query('SELECT m.*, g.user_id AS owner_id, g.share_token, g.allow_download, g.show_videos FROM media m JOIN galleries g ON g.id = m.gallery_id
+        WHERE m.id IN (' . implode(',', $ids) . ") AND m.state = 'ready' AND m.image_uri != '' ORDER BY m.id")->fetchAll();
+    $rows = array_values(array_filter($rows, fn($m) => media_allowed($m, $u, $t, true)));
+    if (!$rows) { http_response_code(404); exit('Not found'); }
+    session_write_close();
+    @set_time_limit(0);
+    while (ob_get_level()) ob_end_clean();
+    $zipName = preg_replace('#[^\x20-\x7E]|["\\\\/:*?<>|]#', '_', mb_substr((string)($_GET['name'] ?? 'Photos'), 0, 80)) ?: 'Photos';
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . $zipName . '.zip"; filename*=UTF-8\'\'' . rawurlencode(mb_substr((string)($_GET['name'] ?? 'Photos'), 0, 80) . '.zip'));
+    header('X-Accel-Buffering: no');
+    header('Cache-Control: no-store');
+
+    $offset = 0; $central = ''; $count = 0; $used = []; $failed = [];
+    $put = function (string $bytes) use (&$offset) { echo $bytes; $offset += strlen($bytes); };
+    $dosTime = function (): array { $d = getdate(); return [($d['hours'] << 11) | ($d['minutes'] << 5) | ($d['seconds'] >> 1), (($d['year'] - 1980) << 9) | ($d['mon'] << 5) | $d['mday']]; };
+    $entryName = function (array $m, string $ctype) use (&$used): string {
+        $clean = fn($s) => trim((string)preg_replace('#[\\\\/:*?"<>|\x00-\x1F]+#', '_', (string)$s));
+        $name = $clean(smug_download_name($m, $ctype)) ?: 'file';
+        $dir = !empty($_GET['flat']) ? '' : implode('/', array_filter(array_map($clean, explode(' / ', (string)$m['folder'])), fn($x) => $x !== ''));
+        $full = ($dir !== '' ? $dir . '/' : '') . $name;
+        for ($k = 1; isset($used[mb_strtolower($full)]); $k++) $full = ($dir !== '' ? $dir . '/' : '') . preg_replace('/(\.[^.]*)?$/', " ($k)$1", $name, 1);
+        $used[mb_strtolower($full)] = true;
+        return $full;
+    };
+    // one stored entry: local header, the bytes, then a data descriptor with CRC and size
+    $writeEntry = function (callable $produce) use (&$offset, &$central, &$count, $put, $dosTime) {
+        $start = $offset; $name = ''; $size = 0; $crc = hash_init('crc32b'); [$tm, $dt] = $dosTime(); $opened = false;
+        $open = function (string $n) use (&$name, &$opened, $put, $tm, $dt) {
+            $name = $n; $opened = true;
+            $put(pack('VvvvvvVVVvv', 0x04034b50, 20, 0x0808, 0, $tm, $dt, 0, 0, 0, strlen($n), 0) . $n);
+        };
+        $data = function (string $b) use (&$size, $crc, $put) { hash_update($crc, $b); $size += strlen($b); $put($b); flush(); };
+        $ok = $produce($open, $data);
+        if (!$opened) return $ok;
+        $c = unpack('N', hash_final($crc, true))[1];
+        $put(pack('VVVV', 0x08074b50, $c, $size, $size));
+        $central .= pack('VvvvvvvVVVvvvvvVV', 0x02014b50, 20, 20, 0x0808, 0, $tm, $dt, $c, $size, $size, strlen($name), 0, 0, 0, 0, 0, $start) . $name;
+        $count++;
+        return $ok;
+    };
+    foreach ($rows as $m) {
+        if (connection_aborted()) exit;
+        if ($offset > 3500 * 1048576) { $failed[] = $m['file_name'] . ' (not included: ZIP size limit, download it separately)'; continue; }
+        $ok = $writeEntry(fn($open, $data) => smug_fetch_original($m, fn(string $ctype, int $len) => $open($entryName($m, $ctype)), $data));
+        if (!$ok) $failed[] = $m['file_name'] . ((bool)$m['is_video'] ? ' (video not ready or failed)' : ' (failed)');
+    }
+    if ($failed) {
+        $txt = "These files could not be added to this ZIP. Please download them again one by one:\r\n\r\n" . implode("\r\n", $failed) . "\r\n";
+        $writeEntry(function ($open, $data) use ($txt) { $open('_FILES NOT DOWNLOADED.txt'); $data($txt); return true; });
+    }
+    $cdStart = $offset;
+    $put($central);
+    $put(pack('VvvvvVVv', 0x06054b50, 0, 0, $count, $count, strlen($central), $cdStart, 0));
+    flush();
+    exit;
 }
 
 function route_media_delete(): void {
@@ -703,12 +774,12 @@ function route_share(): void {
     $g = gallery_by_token();
     $owner = db()->prepare('SELECT name FROM users WHERE id = ?');
     $owner->execute([$g['user_id']]);
-    $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
+    $st = db()->prepare("SELECT m.id, m.is_video, m.file_name, m.folder, m.size, (s.media_id IS NOT NULL) AS selected FROM media m LEFT JOIN selections s ON s.media_id = m.id AND s.gallery_id = m.gallery_id WHERE m.gallery_id = ? AND m.state = 'ready'" . ((int)$g['show_videos'] === 1 ? '' : ' AND m.is_video = 0') . " ORDER BY m.id");
     $st->execute([$g['id']]);
     out([
         'gallery' => ['title' => $g['title'], 'owner' => (string)$owner->fetchColumn(), 'locked' => (int)$g['submitted_at'] > 0, 'client_name' => $g['client_name'], 'allow_download' => (int)$g['allow_download'] === 1,
             'face_search' => (int)$g['face_search'] === 1 && face_stats((int)$g['id'])['faces'] > 0],
-        'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder']], $st->fetchAll()),
+        'media' => array_map(fn($m) => ['id' => (int)$m['id'], 'is_video' => (bool)$m['is_video'], 'selected' => (bool)$m['selected'], 'file_name' => $m['file_name'], 'folder' => (string)$m['folder'], 'size' => (int)$m['size']], $st->fetchAll()),
         'folders' => array_values(array_filter(gallery_folders((int)$g['id'], true), fn($f) => $f['count'] > 0)),
         'site' => ['name' => setting('site_name', 'Studio Gallery')],
     ]);

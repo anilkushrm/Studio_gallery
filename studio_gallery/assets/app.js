@@ -277,7 +277,7 @@
       <div class="tabs">${tab('all', 'All', inScope.length)}${tab('photos', 'Photos', photos)}${tab('videos', 'Videos', videos)}${tab('selected', '♥ Selected', scopeSel.length)}
         <div class="sp"></div>${inScope.length ? `<button class="btn sm ${pickMode ? 'pri' : ''}" id="pickBtn">${pickMode ? 'Done' : '☑ Select'}</button>` : ''}</div>
       ${pickMode ? `<div class="pickbar"><b>${n(picked.size)} chosen</b><button class="btn sm" id="pickAll">Choose all shown</button><button class="btn sm" id="pickNone">Clear</button><span class="sp"></span>
-        <button class="btn sm gold" id="pickMove" ${picked.size ? '' : 'disabled'}>📁 Move to folder…</button><button class="btn sm danger-outline" id="pickDel" ${picked.size ? '' : 'disabled'}>Delete</button></div>` : ''}
+        <button class="btn sm" id="pickDl" ${picked.size ? '' : 'disabled'}>⬇ Download</button><button class="btn sm gold" id="pickMove" ${picked.size ? '' : 'disabled'}>📁 Move to folder…</button><button class="btn sm danger-outline" id="pickDel" ${picked.size ? '' : 'disabled'}>Delete</button></div>` : ''}
       ${shown.length ? `<div class="grid" id="grid">${shown.map(tileHtml).join('')}</div>`
         : `<div class="empty">${galleryFilter === 'selected' ? 'No photos selected yet.' : galleryFolder !== null ? 'This folder is empty. Upload files here, or drag photos onto the folder.' : 'Nothing here yet. Upload photos above.'}</div>`}
     </main>`;
@@ -345,6 +345,7 @@
     $('pickAll') && ($('pickAll').onclick = () => { shown.forEach((m) => picked.add(m.id)); rerender(); });
     $('pickNone') && ($('pickNone').onclick = () => { picked.clear(); rerender(); });
     $('pickMove') && ($('pickMove').onclick = () => chooseFolder([...picked]));
+    $('pickDl') && ($('pickDl').onclick = () => SG.downloadMany(media.filter((m) => picked.has(m.id) && ready(m)).map(dl), g.title + ' - ' + picked.size + ' files'));
     $('pickDel') && ($('pickDel').onclick = async () => {
       if (!confirm(`Delete ${picked.size} file(s) from the website and cloud storage?`)) return;
       let ok = 0;
