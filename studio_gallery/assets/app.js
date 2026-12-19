@@ -43,18 +43,11 @@
       : u.plan_active ? `<a href="#/plan" class="chip ok hide-sm"><span class="dot"></span>Plan active till ${SG.date(u.plan_expires_at)}</a>`
       : u.plan_expires_at ? '<a href="#/plan" class="chip sel hide-sm"><span class="dot"></span>Plan expired · Recharge</a>'
       : '<a href="#/plan" class="chip wait hide-sm"><span class="dot"></span>No active plan · Buy now</a>';
-    return `<header class="nav">
-      <a class="logo" href="#/dashboard"><i></i>${esc(state.site.name)}</a>
-      <nav class="links">
-        <a class="${active === 'g' ? 'on' : ''}" href="#/dashboard">My Galleries</a>
-        <a class="${active === 's' ? 'on' : ''}" href="#/selections">Client Selections</a>
-        <a class="${active === 'e' ? 'on' : ''}" href="#/enquiries">Enquiries${u.new_enquiries ? ` <i class="nbadge">${u.new_enquiries}</i>` : ''}</a>
-        <a class="${active === 'p' ? 'on' : ''}" href="#/plan">Plan</a>
-        <a class="${active === 'a' ? 'on' : ''}" href="#/account">Account</a>
-        ${u.role === 'admin' ? '<a href="admin.html">Admin Panel</a>' : ''}
-      </nav><div class="sp"></div>${planChip}
-      <div class="userbox"><span class="avatar" title="${esc(u.email)}">${esc((u.name.trim()[0] || '?').toUpperCase())}</span><button class="linkbtn" id="logout">Log out</button></div>
-    </header>${active === 'p' ? '' : expiryBanner()}`;
+    SG.footer(state.site, true);
+    return SG.header({ site: state.site.name, home: '#/dashboard', user: u, chip: planChip,
+      links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/plan', 'Plan', active === 'p']],
+      menu: [['#/account', 'Account and studio details'], ...(u.role === 'admin' ? [['admin.html', 'Admin panel']] : []), ['index.php', 'Open website']],
+    }) + (active === 'p' ? '' : expiryBanner());
   }
   // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
   function planDaysLeft() {
@@ -84,6 +77,7 @@
   // ------------------------------------------------------------------ login / register / forgot
   function renderAuth(mode) {
     const reg = mode === 'register';
+    SG.footer(state.site, false);
     $app.innerHTML = `<div class="auth">
       <div class="auth-hero"><a class="logo light" href="index.php"><i></i>${esc(state.site.name)}</a>
         <div><h2>Your photos &amp; videos, safely stored and easy to share.</h2>
@@ -714,7 +708,7 @@
       ${pays.payments.length ? `<h3 style="margin:30px 0 12px">Payment history</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>
         ${pays.payments.map((p) => `<tr><td>${SG.dateTime(p.paid_at || p.created_at)}</td><td>${esc(p.plan_name)}</td><td>${SG.rupees(p.amount_paise)}</td><td>${stChip(p)}</td><td class="sub2">${esc(p.utr ? 'UTR ' + p.utr : (p.payment_id || (p.source === 'upi' ? 'UPI' : p.source)))}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
-      <p class="legal"><a href="index.php">Home</a><a href="terms.php">Terms</a><a href="privacy.php">Privacy</a><a href="refund.php">Refunds</a><a href="contact.php">Contact</a></p>
+      
     </main>`;
     bindNav();
     document.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {

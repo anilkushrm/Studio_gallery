@@ -4,7 +4,7 @@ define('SG', 1);
 require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 
-const SITE_V = '202612192033';
+const SITE_V = '202612192041';
 const POLICY_DATE = '19 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }

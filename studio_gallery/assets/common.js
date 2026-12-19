@@ -42,6 +42,37 @@ const SG = {
   copy: async (text) => { try { await navigator.clipboard.writeText(text); } catch { const i = document.createElement('textarea'); i.value = text; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); } SG.toast('Copied ✓'); },
 };
 
+// Header and footer of the studio account and the admin panel (same look as the public website)
+SG.header = function ({ site, home, links, chip = '', user, menu }) {
+  const e = SG.esc;
+  return `<header class="nav"><div class="nav-bar">
+    <a class="logo" href="${home}"><i></i><span>${e(site)}</span></a>
+    <button class="burger" type="button" data-burger aria-expanded="false">Menu</button>
+    <div class="nav-in"><nav class="links" aria-label="Main">${links.map(([href, label, on, count]) => `<a href="${href}"${on ? ' class="on" aria-current="page"' : ''}>${label}${count ? ` <i class="nbadge">${count}</i>` : ''}</a>`).join('')}</nav>
+      <div class="nav-r">${chip}<div class="acct"><button type="button" class="acct-btn" data-acct aria-expanded="false" aria-label="Account menu"><span class="avatar">${e((user.name.trim()[0] || '?').toUpperCase())}</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+        <div class="acct-menu"><p><b>${e(user.name)}</b><span>${e(user.email)}</span></p>${menu.map(([href, label]) => `<a href="${href}">${label}</a>`).join('')}<button type="button" id="logout">Log out</button></div></div></div></div>
+  </div></header>`;
+};
+SG.footer = function (site, show) {
+  const f = document.getElementById('foot'); if (!f) return;
+  f.hidden = !show; if (!show) return;
+  const e = SG.esc, wa = SG.waLink(site.support_whatsapp, `Hello, I need help with ${site.name}.`);
+  f.innerHTML = `<div class="foot-in"><a class="logo light" href="index.php"><i></i><span>${e(site.name)}</span></a>
+    <nav aria-label="Policies"><a href="terms.php">Terms</a><a href="privacy.php">Privacy</a><a href="refund.php">Refunds</a><a href="shipping.php">Delivery</a><a href="contact.php">Contact</a></nav>
+    <div class="foot-help">${wa ? `<a class="btn sm" target="_blank" rel="noopener" href="${e(wa)}">Help on WhatsApp</a>` : ''}${site.support_email ? `<a href="mailto:${e(site.support_email)}">${e(site.support_email)}</a>` : ''}</div></div>
+    <p>© ${new Date().getFullYear()} ${e(site.name)}. Unlimited photo and video storage for studios.</p>`;
+};
+document.addEventListener('click', (ev) => {
+  const bar = document.querySelector('.nav-bar'); if (!bar) return;
+  const b = ev.target.closest('[data-burger]'), a = ev.target.closest('[data-acct]');
+  const set = (cls, btn, on) => { bar.classList.toggle(cls, on); bar.querySelector(btn).setAttribute('aria-expanded', on); };
+  if (b) { const on = !bar.classList.contains('open'); set('open', '[data-burger]', on); b.textContent = on ? 'Close' : 'Menu'; return; }
+  const link = ev.target.closest('.nav-in a');
+  if (link || !bar.contains(ev.target)) { set('open', '[data-burger]', false); bar.querySelector('[data-burger]').textContent = 'Menu'; }
+  set('acct-open', '[data-acct]', !!a && !bar.classList.contains('acct-open'));
+});
+document.addEventListener('keydown', (ev) => { const bar = document.querySelector('.nav-bar.acct-open'); if (ev.key === 'Escape' && bar) { bar.classList.remove('acct-open'); const b = bar.querySelector('[data-acct]'); b.setAttribute('aria-expanded', false); b.focus(); } });
+
 // Full-screen photo viewer used by the gallery and client pages
 SG.lightbox = function (items, start, opts = {}) {
   let i = start;

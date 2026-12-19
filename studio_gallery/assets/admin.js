@@ -38,11 +38,11 @@
   }
 
   function shell(tab, body) {
-    const t = (k, l) => `<a href="#${k}" class="${tab === k ? 'on' : ''}">${l}</a>`;
-    $app.innerHTML = `<header class="nav"><a class="logo" href="#overview"><i></i>${esc(site.name)} · Admin</a><div class="sp"></div>
-      <a class="btn sm" href="index.php">Open website</a>
-      <div class="userbox"><span class="avatar">${esc((me.name[0] || 'A').toUpperCase())}</span><button class="linkbtn" id="logout">Log out</button></div></header>
-      <main class="wrap"><div class="admin-tabs">${t('overview', 'Overview')}${t('users', 'Users')}${t('plans', 'Plans & Pricing')}${t('payments', 'Payments')}${t('settings', 'Settings')}</div>${body}</main>`;
+    SG.footer(site, true);
+    const t = (k, l) => ['#' + k, l, tab === k];
+    $app.innerHTML = SG.header({ site: site.name, home: '#overview', user: me, chip: '<span class="chip gray hide-sm">Admin</span>',
+      links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('settings', 'Settings')],
+      menu: [['app.html#/dashboard', 'My galleries'], ['index.php', 'Open website']] }) + `<main class="wrap">${body}</main>`;
     document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = 'admin.html'; };
   }
 

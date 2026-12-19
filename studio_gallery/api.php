@@ -31,7 +31,7 @@ function site_info(): array {
         'name' => setting('site_name', 'Studio Gallery'),
         'support_whatsapp' => setting('support_whatsapp'),
         'support_email' => setting('support_email'),
-        'support_phone' => setting('support_phone'),
+        'support_phone' => setting('show_phone') === '1' ? setting('support_phone') : '',
         'trial_days' => (int)setting('trial_days', '0'),
         'smug_connected' => smug_connected(),
         'payments_ready' => rz_ready(),
