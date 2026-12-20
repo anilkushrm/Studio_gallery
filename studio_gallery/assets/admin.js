@@ -73,13 +73,16 @@
         <label>Email</label><input name="email" type="email" required autocomplete="email">
         <label>Password</label><input name="password" type="password" required autocomplete="current-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
         <button class="btn pri block">Log in →</button></form>
-        <details style="margin-top:16px"><summary>Forgot admin password?</summary><ol style="margin:10px 0 0 18px;line-height:1.7"><li>Open Hostinger hPanel → File Manager.</li><li>In the folder that has <b>admin.html</b>, make an empty file named <b>RESET_ADMIN.txt</b>.</li><li>Reload this page. It will ask for a code and your new email and password.</li></ol></details></section></main>`;
+        ${site.mail_ready ? '<p class="note"><a href="#" id="forgot">Forgot password?</a></p>' : ''}
+        <details style="margin-top:16px"><summary>${site.mail_ready ? 'Email not working?' : 'Forgot admin password?'}</summary><ol style="margin:10px 0 0 18px;line-height:1.7"><li>Open Hostinger hPanel → File Manager.</li><li>In the folder that has <b>admin.html</b>, make an empty file named <b>RESET_ADMIN.txt</b>.</li><li>Reload this page. It will ask for a code and your new email and password.</li></ol></details></section></main>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       try { await SG.busy(f.querySelector('button'), () => api('login', SG.formData(f))); boot(); }
       catch (err) { document.getElementById('err').innerHTML = `<div class="flash err">${esc(err.message)}</div>`; }
     });
+    const fg = document.getElementById('forgot');
+    if (fg) fg.onclick = (e) => { e.preventDefault(); SG.forgot({ email: f.elements.email.value, min: 8, done: boot }); };
   }
 
   // ------------------------------------------------------------------ overview
@@ -387,6 +390,19 @@
         <div><label>Refund request allowed within (days)</label><input name="refund_days" type="number" min="0" max="90" value="${esc(s.refund_days === '' ? 7 : s.refund_days)}"><p class="hint">Shown on the Refund page. 0 = only double or failed payments are refunded.</p></div>
         <div class="full"><label>Google Search Console code</label><input name="google_verify" maxlength="300" value="${esc(s.google_verify)}" placeholder="Paste the HTML tag from Google"><p class="hint">Needed once, so Google can confirm this website is yours.</p></div>
       </div></section>
+      <section class="panel" id="mailp"><h4>Email for OTP <span class="muted" style="font-weight:400">(users who forget their password get a code by email)</span></h4>
+        <p style="margin-bottom:10px">${!site.mail_ready ? '<span class="chip wait"><span class="dot"></span>Not complete</span>' : s.mail_type ? '<span class="chip ok"><span class="dot"></span>Filled in</span>' : '<span class="chip ok"><span class="dot"></span>Using website server</span>'}</p>
+        <div class="form-grid">
+          <div class="full"><label>Email service</label><select name="mail_type">${[['', 'Website server (no setup)'], ['gmail', 'Gmail (free)'], ['hostinger', 'Hostinger email'], ['other', 'Other (SMTP)']].map(([v, l]) => `<option value="${v}"${(s.mail_type || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="full" data-mail="none"><p class="hint">Codes go from your website’s own server. Send a test email. If it does not arrive or lands in Spam, choose Gmail.</p></div>
+          <div data-mail="gmail hostinger other"><label>Email that sends the code</label><input name="mail_user" type="email" value="${esc(s.mail_user)}" placeholder="yourstudio@gmail.com" autocomplete="off"></div>
+          <div data-mail="gmail hostinger other"><label id="mpl">Password</label><input name="mail_pass" type="password" placeholder="${s.mail_pass_set ? '•••••••• saved (leave empty to keep)' : 'Paste here'}" autocomplete="new-password"></div>
+          <div data-mail="other"><label>SMTP server</label><input name="mail_host" value="${esc(s.mail_host)}" placeholder="smtp.example.com" autocomplete="off"></div>
+          <div data-mail="other"><label>Port</label><input name="mail_port" type="number" min="1" max="65535" value="${esc(s.mail_port)}" placeholder="465 or 587"></div>
+          <div class="full" data-mail="gmail"><p class="hint">Turn on 2-Step Verification in that Google account, then make an App password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> and paste its 16 letters here. Your normal Gmail password does not work.</p></div>
+          <div class="full" data-mail="hostinger"><p class="hint">Use a mailbox made in hPanel → Emails, and the password of that mailbox.</p></div>
+        </div>
+        <div class="btnrow" style="margin-top:12px"><button type="button" class="btn sm" id="mtest">Save and send test email</button></div></section>
       <section class="panel"><h4>Storage — SmugMug</h4>
         <p style="margin-bottom:10px">${j.smug_connected ? `<span class="chip ok"><span class="dot"></span>Connected</span> as <b>${esc(j.smug_nick)}</b>` : '<span class="chip wait"><span class="dot"></span>Not connected</span>'}</p>
         <div class="form-grid">
@@ -427,6 +443,17 @@
       try { const r = await SG.busy(f.querySelector('.pri'), () => api('admin_settings_save', SG.formData(f))); toast(r.message + ' SmugMug Key: ' + (r.smug_key_saved ? '✓' : '✗') + ', Secret: ' + (r.smug_secret_saved ? '✓' : '✗')); const me2 = await api('me'); site = me2.site; renderSettings(); }
       catch (err) { toast(err.message, true); }
     });
+    const mt = f.elements.mail_type, mailView = () => {
+      f.querySelectorAll('[data-mail]').forEach((x) => { x.hidden = !x.dataset.mail.split(' ').includes(mt.value || 'none'); });
+      document.getElementById('mpl').textContent = mt.value === 'gmail' ? 'App password (16 letters)' : 'Password of this email';
+    };
+    mt.onchange = mailView; mailView();
+    document.getElementById('mtest').onclick = async (e) => {
+      try {
+        const r = await SG.busy(e.target, async () => { await api('admin_settings_save', SG.formData(f)); return api('admin_mail_test', {}); });
+        site = (await api('me')).site; await renderSettings(); document.getElementById('mailp').scrollIntoView({ block: 'center' }); SG.modal(`<h3>Test email sent ✓</h3><p class="sub">${esc(r.message)}</p><div class="row-end"><button class="btn pri" data-close>OK</button></div>`);
+      } catch (err) { SG.modal(`<h3>Email did not go</h3><p class="sub">${esc(err.message)}</p><div class="row-end"><button class="btn pri" data-close>OK</button></div>`); }
+    };
     document.getElementById('cwh').onclick = () => SG.copy(j.webhook_url);
     document.getElementById('qrf').onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;

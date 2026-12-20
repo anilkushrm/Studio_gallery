@@ -139,6 +139,8 @@ function db(): PDO {
         PRIMARY KEY (gallery_id, media_id)
     );
     CREATE TABLE IF NOT EXISTS login_fails (ip TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS password_resets (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS reset_log (ip TEXT NOT NULL, user_id INTEGER NOT NULL, at INTEGER NOT NULL);
     ");
     try { $pdo->exec('ALTER TABLE galleries ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 1'); } catch (Throwable $e) {}
     // Folders inside a gallery + background hand-off to SmugMug (state: uploading / ready / failed)
@@ -407,6 +409,12 @@ function check_csrf(): void {
     if ($sent === '' || !hash_equals((string)($_SESSION['csrf'] ?? ''), $sent)) fail('Session expired. Please refresh the page.', 403, 'CSRF');
 }
 
+function sign_in(int $id): void {
+    session_regenerate_id(true);
+    $_SESSION['uid'] = $id;
+    unset($_SESSION['pw']);
+}
+
 function current_user(): ?array {
     static $u = false;
     if ($u !== false) return $u;
@@ -415,7 +423,9 @@ function current_user(): ?array {
         $st = db()->prepare('SELECT * FROM users WHERE id = ?');
         $st->execute([(int)$_SESSION['uid']]);
         $row = $st->fetch();
-        if ($row && $row['status'] === 'active') $u = $row;
+        // A changed password logs out every other phone and computer
+        $mark = $row ? substr(hash('sha256', $row['pass_hash']), 0, 20) : '';
+        if ($row && $row['status'] === 'active' && hash_equals((string)($_SESSION['pw'] ?? $mark), $mark)) { $u = $row; $_SESSION['pw'] = $mark; }
     }
     return $u;
 }

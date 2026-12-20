@@ -9,6 +9,7 @@ require __DIR__ . '/lib/smugmug.php';
 require __DIR__ . '/lib/razorpay.php';
 require __DIR__ . '/lib/studio_site.php';
 require __DIR__ . '/lib/site_api.php';
+require __DIR__ . '/lib/mail.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
@@ -39,6 +40,7 @@ function site_info(): array {
         'support_phone' => setting('show_phone') === '1' ? setting('support_phone') : '',
         'trial_days' => (int)setting('trial_days', '0'),
         'smug_connected' => smug_connected(),
+        'mail_ready' => mail_ready(),
         'payments_ready' => rz_ready(),
         'pay_mode' => pay_mode(),
         'manual_ready' => setting('upi_id') !== '' || upi_qr_file() !== '',
@@ -65,8 +67,7 @@ function route_register(): void {
     $trial = max(0, (int)setting('trial_days', '0'));
     db()->prepare('INSERT INTO users (email, name, phone, pass_hash, created_at, last_login_at, plan_expires_at, studio_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([$email, $name, $phone, password_hash($pass, PASSWORD_DEFAULT), time(), time(), $trial ? time() + $trial * 86400 : 0, str_in('studio_name', 60)]);
-    session_regenerate_id(true);
-    $_SESSION['uid'] = (int)db()->lastInsertId();
+    sign_in((int)db()->lastInsertId());
     out(['user' => public_user(current_user_fresh())]);
 }
 
@@ -84,8 +85,7 @@ function route_login(): void {
     $u = $st->fetch();
     if (!$u || !password_verify((string)(input()['password'] ?? ''), $u['pass_hash'])) { note_fail(); fail('Wrong email or password.', 401); }
     if ($u['status'] !== 'active') fail('Your account is blocked. Please contact the admin.', 403);
-    session_regenerate_id(true);
-    $_SESSION['uid'] = (int)$u['id'];
+    sign_in((int)$u['id']);
     db()->prepare('UPDATE users SET last_login_at = ? WHERE id = ?')->execute([time(), $u['id']]);
     out(['user' => public_user($u)]);
 }
@@ -122,8 +122,7 @@ function route_setup_admin(): void {
     @unlink(__DIR__ . '/SETUP_CODE.php');
     @unlink(__DIR__ . '/RESET_ADMIN.txt');
     set_setting('setup_code', '');
-    session_regenerate_id(true);
-    $_SESSION['uid'] = (int)$id;
+    sign_in((int)$id);
     out();
 }
 
@@ -135,6 +134,7 @@ function route_change_password(): void {
     $new = (string)(input()['new'] ?? '');
     if (strlen($new) < 6) fail('New password must be at least 6 characters.');
     db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+    unset($_SESSION['pw']);   // stay logged in here
     out(['message' => 'Password changed.']);
 }
 
@@ -1142,6 +1142,7 @@ function route_admin_user_action(): void {
             if ($new === '') $new = substr(str_replace(['-', '_'], '', random_token(9)), 0, 8);
             if (strlen($new) < 6) fail('Password must be at least 6 characters.');
             db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
+            if ($id === (int)$admin['id']) unset($_SESSION['pw']);
             out(['message' => 'New password set.', 'password' => $new]);
         case 'extend':
             $days = int_in('days');
@@ -1208,6 +1209,7 @@ function route_admin_user_action(): void {
             $new = (string)(input()['password'] ?? '');   // typed in the same window: save it too
             if ($new !== '' && strlen($new) < 6) fail('Password must be at least 6 characters.');
             if ($new !== '') db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
+            if ($new !== '' && $id === (int)$admin['id']) unset($_SESSION['pw']);
             db()->prepare('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?')->execute([str_in('name', 80), $email, preg_replace('/[^0-9+]/', '', str_in('phone', 20)), $id]);
             out(['message' => $new !== '' ? 'Details and new password saved.' : 'User saved.']);
     }
@@ -1241,8 +1243,8 @@ function route_admin_payments(): void {
     out(['payments' => $rows]);
 }
 
-const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify'];
-const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret'];
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify', 'mail_type', 'mail_user', 'mail_host', 'mail_port'];
+const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret', 'mail_pass'];
 
 function route_admin_settings(): void {
     require_admin();

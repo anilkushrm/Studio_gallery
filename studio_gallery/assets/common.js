@@ -280,3 +280,44 @@ document.addEventListener('change', (e) => {
   if (!e.target.matches?.('[data-showpw]')) return;
   e.target.form.querySelectorAll('input[name^=password], input[name=current], input[name^=new]').forEach((i) => { i.type = e.target.checked ? 'text' : 'password'; });
 });
+
+// Forgot password: email → 6-digit code → new password. o = { email, min, help, done }
+SG.forgot = (o) => SG.modal('<div id="fgb"></div>', (d) => {
+  const box = d.querySelector('#fgb'), min = o.min || 6; let email = (o.email || '').trim(), timer;
+  d.addEventListener('close', () => clearInterval(timer));
+  const err = (m) => { box.querySelector('.fe').innerHTML = m ? `<div class="flash err">${SG.esc(m)}</div>` : ''; };
+  const bind = () => {
+    box.querySelector('[data-x]').onclick = () => d.close();
+    const h = box.querySelector('[data-help]'); if (h) h.onclick = (e) => { e.preventDefault(); d.close(); o.help(); };
+  };
+  const help = o.help ? '<p class="note"><a href="#" data-help>No email? Ask the admin</a></p>' : '';
+  const send = async () => { await SG.api('forgot_send', { email }); askCode(); };
+  const askEmail = () => {
+    box.innerHTML = `<h3>Forgot password?</h3><p class="sub">We will send a 6-digit code to your email.</p><div class="fe"></div>
+      <form><label for="fgE">Email</label><input id="fgE" type="email" required autocomplete="email" value="${SG.esc(email)}">
+      <div class="row-end"><button type="button" class="btn" data-x>Close</button><button class="btn pri">Send code</button></div></form>${help}`;
+    bind();
+    box.querySelector('form').onsubmit = async (e) => { e.preventDefault(); err(''); email = box.querySelector('#fgE').value.trim(); try { await SG.busy(box.querySelector('.pri'), send); } catch (x) { err(x.message); } };
+  };
+  const askCode = () => {
+    box.innerHTML = `<h3>Enter the code</h3><p class="sub">Sent to <b>${SG.esc(email)}</b>. If you don’t see it, check Spam.</p><div class="fe"></div>
+      <form><label for="fgC">6-digit code</label><input id="fgC" class="otp" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}" title="6 digits" placeholder="000000">
+      <label for="fgP">New password</label><input id="fgP" name="password" type="password" required minlength="${min}" autocomplete="new-password" placeholder="At least ${min} characters">
+      <label class="showpw"><input type="checkbox" data-showpw> Show password</label>
+      <div class="row-end"><button type="button" class="btn" data-x>Close</button><button class="btn pri">Save password</button></div></form>
+      <p class="note"><button type="button" class="linkbtn" id="fgR"></button></p>${help}`;
+    bind(); box.querySelector('#fgC').focus();
+    const r = box.querySelector('#fgR'); let left = 60;
+    const tick = () => { r.disabled = left > 0; r.textContent = left > 0 ? `Send a new code in ${left}s` : 'Send a new code'; left--; if (left < -1) clearInterval(timer); };
+    clearInterval(timer); tick(); timer = setInterval(tick, 1000);
+    r.onclick = async () => { err(''); r.disabled = true; try { await send(); SG.toast('New code sent'); } catch (x) { err(x.message); r.disabled = false; } };
+    box.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault(); err('');
+      try {
+        await SG.busy(box.querySelector('.pri'), () => SG.api('forgot_reset', { email, code: box.querySelector('#fgC').value, password: box.querySelector('#fgP').value }));
+        d.close(); SG.toast('New password saved'); await o.done();
+      } catch (x) { err(x.message); }
+    };
+  };
+  askEmail();
+});

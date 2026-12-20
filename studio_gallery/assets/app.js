@@ -116,7 +116,11 @@
         go(reg && !state.user.plan_active ? '#/plan' : '#/dashboard');
       } catch (err) { errBox.innerHTML = `<div class="flash err">${esc(err.message)}</div>`; }
     });
-    document.getElementById('forgot')?.addEventListener('click', (e) => { e.preventDefault(); forgotDialog(); });
+    document.getElementById('forgot')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (state.site.mail_ready) SG.forgot({ email: f.elements.email.value, help: forgotDialog, done: async () => { await loadMe(); go('#/dashboard'); } });
+      else forgotDialog();
+    });
   }
 
   function forgotDialog() {
@@ -127,7 +131,7 @@
       s.support_phone ? `<a class="btn" href="tel:${esc(s.support_phone)}">Call ${esc(s.support_phone)}</a>` : '',
       s.support_email ? `<a class="btn" href="mailto:${esc(s.support_email)}?subject=Password%20reset">Email admin</a>` : '',
     ].join('');
-    modal(`<h3>Forgot password?</h3><p class="sub">Send your registered email to the admin. The admin will give you a new password, and you can change it later from the <b>Account</b> page.</p>
+    modal(`<h3>Ask the admin</h3><p class="sub">Send your registered email to the admin. The admin will give you a new password, and you can change it later from the <b>Account</b> page.</p>
       <div class="btnrow" style="margin-top:18px">${ways || '<span class="muted">Please contact the studio that gave you this website.</span>'}</div>
       <div class="row-end"><button class="btn" data-close>Close</button></div>`);
   }
