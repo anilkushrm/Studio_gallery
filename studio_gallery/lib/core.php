@@ -282,6 +282,25 @@ function clean_setup_code(string $in): string {
     return preg_replace('/[^0-9A-F]/', '', $in);
 }
 
+/**
+ * Admin forgot the login: the owner puts an empty file RESET_ADMIN.txt next to admin.html (only someone with hosting access can).
+ * Then admin.html asks for a fresh setup code and a new email and password. All data stays.
+ */
+function admin_reset_file(): string {
+    $f = dirname(__DIR__) . '/RESET_ADMIN.txt';
+    clearstatcache(true, $f);
+    return is_file($f) ? $f : '';
+}
+
+function setup_open(): bool {
+    if (!admin_exists()) return true;
+    $f = admin_reset_file();
+    if ($f === '') return false;
+    $mark = (string)filemtime($f);
+    if (setting('setup_reset') !== $mark) { set_setting('setup_reset', $mark); set_setting('setup_code', ''); }   // never reuse an old code
+    return true;
+}
+
 function admin_exists(): bool {
     return (bool)db()->query("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn();
 }

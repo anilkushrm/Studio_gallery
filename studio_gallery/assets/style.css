@@ -371,3 +371,4 @@ textarea{resize:vertical}
 .ws .switch{display:flex;width:fit-content;margin:10px 0}
 @media(max-width:1000px){.wsg{grid-template-columns:minmax(0,1fr)}.side{position:static}}
 @media(max-width:560px){.dsg small{display:none}.dsg{gap:8px}.mini{height:70px}.svc{grid-template-columns:1fr 1fr}.svc [name=sd]{grid-column:1/-1}.svc button{grid-row:auto;grid-column:1/-1;justify-self:start}.pfx{flex-wrap:wrap}.pfx span{padding:9px 13px}.pfx input{flex:1 1 100%;margin:0;border-top:1px solid var(--line)}}
+.showpw{display:flex;align-items:center;gap:8px;width:fit-content;margin:10px 0 0;font-weight:500;cursor:pointer}.showpw input{width:17px;height:17px;margin:0;accent-color:var(--wine)}

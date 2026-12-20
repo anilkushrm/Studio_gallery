@@ -2,12 +2,12 @@
 (() => {
   const { api, esc, n, toast, modal } = SG;
   const $app = document.getElementById('app');
-  let me = null, site = {}, setupFile = "";
+  let me = null, site = {}, setupFile = "", isReset = false;
 
   async function boot() {
     const j = await api('me');
     SG.csrf = j.csrf; me = j.user; site = j.site;
-    if (j.setup_needed) { setupFile = j.setup_file || ""; return renderSetup(); }
+    if (j.setup_needed && !(me && me.role === 'admin')) { setupFile = j.setup_file || ""; isReset = !!j.setup_reset; return renderSetup(); }
     if (!me || me.role !== 'admin') return renderLogin(me ? 'This account is not an admin.' : '');
     route();
   }
@@ -49,16 +49,16 @@
 
   // ------------------------------------------------------------------ setup / login
   function renderSetup() {
-    $app.innerHTML = `<main class="wrap narrow" style="padding-top:60px"><h1>Create admin account</h1>
-      <p class="sub">First time only. Open hPanel → File Manager and open this file — the 8-character code is written inside it:</p>
+    $app.innerHTML = `<main class="wrap narrow" style="padding-top:60px"><h1>${isReset ? 'Set a new admin login' : 'Create admin account'}</h1>
+      <p class="sub">${isReset ? 'Your galleries, users and settings stay as they are.' : 'First time only.'} Open hPanel → File Manager and open this file — the 8-character code is written inside it:</p>
       <p class="copybox" style="margin:8px 0 4px"><input readonly value="${esc(setupFile || 'SETUP_CODE.php')}"></p>
       <p class="hint">In File Manager it is in the same folder as <b>admin.html</b> and <b>api.php</b> (refresh the file list if you don't see it). The code is 8 characters, like <b>0F66346D</b>.</p>
       <section class="panel"><div id="err"></div><form id="f">
         <label>Setup code</label><input name="code" required placeholder="8 characters, e.g. 0F66346D" autocomplete="off" maxlength="200">
         <label>Your name</label><input name="name" required maxlength="80">
         <label>Admin email (for login)</label><input name="email" type="email" required>
-        <label>Password</label><input name="password" type="password" required minlength="8" placeholder="At least 8 characters">
-        <div class="row-end"><button class="btn pri">Create admin</button></div></form></section></main>`;
+        <label>Password</label><input name="password" type="password" required minlength="8" placeholder="At least 8 characters" autocomplete="new-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
+        <div class="row-end"><button class="btn pri">${isReset ? 'Save new login' : 'Create admin'}</button></div></form></section></main>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -71,8 +71,9 @@
     $app.innerHTML = `<main class="wrap narrow" style="padding-top:60px;max-width:440px"><div class="logo" style="margin-bottom:20px"><i></i>${esc(site.name)}</div>
       <h1>Admin login</h1><section class="panel"><div id="err">${msg ? `<div class="flash err">${esc(msg)}</div>` : ''}</div><form id="f">
         <label>Email</label><input name="email" type="email" required autocomplete="email">
-        <label>Password</label><input name="password" type="password" required autocomplete="current-password">
-        <button class="btn pri block">Log in →</button></form></section></main>`;
+        <label>Password</label><input name="password" type="password" required autocomplete="current-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
+        <button class="btn pri block">Log in →</button></form>
+        <details style="margin-top:16px"><summary>Forgot admin password?</summary><ol style="margin:10px 0 0 18px;line-height:1.7"><li>Open Hostinger hPanel → File Manager.</li><li>In the folder that has <b>admin.html</b>, make an empty file named <b>RESET_ADMIN.txt</b>.</li><li>Reload this page. It will ask for a code and your new email and password.</li></ol></details></section></main>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -237,7 +238,7 @@
           <button class="btn" id="cpy">Copy message</button><button class="btn pri" data-close>Done</button></div>`, (d2) => { d2.querySelector('#cpy').onclick = () => SG.copy(msg); });
       };
       $('ext').onclick = async () => { const r = await act({ action: 'extend', days: $('days').value, amount: $('amt').value, record_payment: $('amt').value ? 1 : 0 }); toast(r.message); d.close(); renderUsers(); };
-      $('sv').onclick = async () => { const r = await act({ action: 'edit', name: $('en').value, phone: $('eph').value, email: $('ee').value }); toast(r.message); d.close(); renderUsers(); };
+      $('sv').onclick = async () => { const r = await act({ action: 'edit', name: $('en').value, phone: $('eph').value, email: $('ee').value, password: $('np').value }); toast(r.message); d.close(); renderUsers(); };
       if ($('bl')) $('bl').onclick = async () => { if (!confirm('Block this user? They will not be able to log in.')) return; const r = await act({ action: 'block' }); toast(r.message); d.close(); renderUsers(); };
       if ($('ub')) $('ub').onclick = async () => { const r = await act({ action: 'unblock' }); toast(r.message); d.close(); renderUsers(); };
       if ($('delu')) $('delu').onclick = () => {

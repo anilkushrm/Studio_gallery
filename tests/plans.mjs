@@ -15,6 +15,20 @@ const admin = new C(), anon = new C(); await admin.me(); await anon.me();
 const code = fs.readFileSync(SITE + '/SETUP_CODE.php', 'utf8').match(/code: (\w+)/)?.[1];
 let j = await admin.post('setup_admin', { code: 'WRONG', name: 'A', email: 'a@x.com', password: 'secret123' }); ck('wrong setup code rejected', !j.ok);
 j = await admin.post('setup_admin', { code, name: 'Admin', email: 'admin@studio.com', password: 'adminpass1' }); ck('admin setup', j.ok, JSON.stringify(j));
+// admin login recovery, and a password typed next to "Save details"
+{ const o = new C(); let m = await o.me(); ck('setup closed after admin exists', !m.setup_needed && !m.setup_file);
+  j = await o.post('setup_admin', { code, name: 'X', email: 'x@x.com', password: 'hackhack1' }); ck('old setup code is useless', !j.ok);
+  fs.writeFileSync(SITE + '/RESET_ADMIN.txt', ''); m = await o.me(); ck('reset file opens reset', m.setup_needed && m.setup_reset && m.setup_file === 'SETUP_CODE.php');
+  const c2 = fs.readFileSync(SITE + '/SETUP_CODE.php', 'utf8').match(/code: (\w+)/)?.[1]; ck('fresh code', c2 && c2 !== code);
+  j = await o.post('setup_admin', { code, name: 'X', email: 'x@x.com', password: 'hackhack1' }); ck('old code rejected in reset', !j.ok);
+  j = await o.post('setup_admin', { code: c2, name: 'Admin', email: 'new@studio.com', password: 'newpass99' }); ck('reset works', j.ok, JSON.stringify(j));
+  ck('still one admin, same id', db("select count(*)||'-'||min(id) from users where role='admin'") === '1-1');
+  ck('reset files removed', !fs.existsSync(SITE + '/RESET_ADMIN.txt') && !fs.existsSync(SITE + '/SETUP_CODE.php')); ck('reset closed', !(await o.me()).setup_needed);
+  j = await o.post('admin_user_action', { id: 1, action: 'edit', name: 'Admin', email: 'admin@studio.com', password: '123' }); ck('short password refused', !j.ok);
+  j = await o.post('admin_user_action', { id: 1, action: 'edit', name: 'Admin', email: 'admin@studio.com', password: 'adminpass2' }); ck('details + password saved', j.ok);
+  const l = new C(); await l.me(); ck('old password refused', !(await l.post('login', { email: 'admin@studio.com', password: 'newpass99' })).ok);
+  ck('new password works', (await l.post('login', { email: 'Admin@Studio.com ', password: 'adminpass2' })).ok); await l.me();
+  await l.post('admin_user_action', { id: 1, action: 'edit', name: 'Admin', email: 'admin@studio.com', password: '' }); const l2 = new C(); await l2.me(); ck('empty keeps password', (await l2.post('login', { email: 'admin@studio.com', password: 'adminpass2' })).ok); }
 await admin.me();
 await admin.post('admin_settings_save', { trial_days: '0', site_name: 'Sharma Gallery', upi_id: 'x@okhdfc', upi_name: 'Sharma Studio' });
 j = await admin.get('plans'); ck('monthly + yearly plans', j.plans.length === 2 && j.plans[0].price_paise === 79900 && j.plans[1].price_paise === 799900, JSON.stringify(j.plans));

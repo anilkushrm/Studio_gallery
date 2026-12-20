@@ -96,6 +96,7 @@
           <label>Email</label><input name="email" type="email" required placeholder="you@example.com" autocomplete="email">
           <label>Password</label><input name="password" type="password" required minlength="6" placeholder="${reg ? 'At least 6 characters' : 'Your password'}" autocomplete="${reg ? 'new-password' : 'current-password'}">
           ${reg ? '<label>Confirm password</label><input name="password2" type="password" required minlength="6" placeholder="Type password again" autocomplete="new-password">' : ''}
+          <label class="showpw"><input type="checkbox" data-showpw> Show password</label>
           <button class="btn pri block">${reg ? 'Create account →' : 'Log in →'}</button>
         </form>
         ${reg ? '' : '<p class="note"><a href="#" id="forgot">Forgot password?</a></p>'}
@@ -798,7 +799,7 @@
       <section class="panel"><h4>Change password</h4><form id="cp">
         <label>Current password</label><input type="password" name="current" required autocomplete="current-password">
         <label>New password</label><input type="password" name="new" required minlength="6" autocomplete="new-password">
-        <label>Confirm new password</label><input type="password" name="new2" required minlength="6" autocomplete="new-password">
+        <label>Confirm new password</label><input type="password" name="new2" required minlength="6" autocomplete="new-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
         <div class="row-end"><button class="btn pri">Change password</button></div></form></section></main>`;
     bindNav();
     const cp = document.getElementById('cp');

@@ -18,14 +18,16 @@ header('Referrer-Policy: same-origin');
 function route_me(): void {
     ensure_htaccess();
     $u = current_user();
-    if (!admin_exists()) setup_code();   // writes SETUP_CODE.php next to admin.html on first visit
+    $setup = setup_open();
+    if ($setup) setup_code();   // writes SETUP_CODE.php next to admin.html
     out([
         'user' => $u ? public_user($u) : null,
         'csrf' => $_SESSION['csrf'],
         'site' => site_info(),
-        'setup_needed' => !admin_exists(),
+        'setup_needed' => $setup,
+        'setup_reset' => $setup && admin_exists(),
         // only before the first admin exists: tell the owner exactly where SETUP_CODE.php was written
-        'setup_file' => admin_exists() ? null : __DIR__ . '/SETUP_CODE.php',
+        'setup_file' => $setup ? (admin_exists() ? 'SETUP_CODE.php' : __DIR__ . '/SETUP_CODE.php') : null,
     ]);
 }
 
@@ -95,7 +97,8 @@ function route_logout(): void {
 }
 
 function route_setup_admin(): void {
-    if (admin_exists()) fail('Admin already exists. Please log in.');
+    if (!setup_open()) fail('Admin already exists. Please log in.');
+    if (too_many_fails()) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
     $given = clean_setup_code(str_in('code', 200));
     if (!hash_equals(setup_code(), $given)) {
         note_fail();
@@ -108,13 +111,17 @@ function route_setup_admin(): void {
     $st = db()->prepare('SELECT id FROM users WHERE email = ?');
     $st->execute([$email]);
     $id = $st->fetchColumn();
-    if ($id) db()->prepare("UPDATE users SET role = 'admin', name = ?, pass_hash = ?, status = 'active' WHERE id = ?")->execute([$name, password_hash($pass, PASSWORD_DEFAULT), $id]);
+    // Reset with a new email: the same admin account gets it, no second admin
+    if (!$id) $id = db()->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
+    if ($id) db()->prepare("UPDATE users SET role = 'admin', name = ?, email = ?, pass_hash = ?, status = 'active' WHERE id = ?")->execute([$name, $email, password_hash($pass, PASSWORD_DEFAULT), $id]);
     else {
         db()->prepare("INSERT INTO users (email, name, pass_hash, role, created_at, last_login_at) VALUES (?, ?, ?, 'admin', ?, ?)")
             ->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT), time(), time()]);
         $id = db()->lastInsertId();
     }
     @unlink(__DIR__ . '/SETUP_CODE.php');
+    @unlink(__DIR__ . '/RESET_ADMIN.txt');
+    set_setting('setup_code', '');
     session_regenerate_id(true);
     $_SESSION['uid'] = (int)$id;
     out();
@@ -1198,8 +1205,11 @@ function route_admin_user_action(): void {
             $dup = db()->prepare('SELECT 1 FROM users WHERE email = ? AND id != ?');
             $dup->execute([$email, $id]);
             if ($dup->fetchColumn()) fail('Another account already uses this email.');
+            $new = (string)(input()['password'] ?? '');   // typed in the same window: save it too
+            if ($new !== '' && strlen($new) < 6) fail('Password must be at least 6 characters.');
+            if ($new !== '') db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
             db()->prepare('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?')->execute([str_in('name', 80), $email, preg_replace('/[^0-9+]/', '', str_in('phone', 20)), $id]);
-            out(['message' => 'User saved.']);
+            out(['message' => $new !== '' ? 'Details and new password saved.' : 'User saved.']);
     }
     fail('Unknown action.');
 }

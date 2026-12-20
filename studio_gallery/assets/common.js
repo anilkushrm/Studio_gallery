@@ -274,3 +274,9 @@ if (/\.html$/.test(location.pathname)) {
   };
   for (const t of ['pointerdown', 'focusin', 'click', 'contextmenu']) document.addEventListener(t, fix, true);
 }
+
+// "Show password" under a password field: shows every password in that form
+document.addEventListener('change', (e) => {
+  if (!e.target.matches?.('[data-showpw]')) return;
+  e.target.form.querySelectorAll('input[name^=password], input[name=current], input[name^=new]').forEach((i) => { i.type = e.target.checked ? 'text' : 'password'; });
+});
