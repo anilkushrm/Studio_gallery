@@ -203,3 +203,5 @@ main>.ct>.in{padding-block:clamp(28px,4vw,56px) clamp(60px,8vw,120px)}.ct-ways{d
 @media(max-width:640px){.ab-grid,.ab-pair,#ask .two{grid-template-columns:minmax(0,1fr)}.ab-grid>div{min-height:0}}
 .ct,.ab-two{background:var(--paper)}#ask button{font-family:inherit;cursor:pointer}#ask .line:not(:hover){background:#fff}.ct-ways a:not(.w1){box-shadow:0 1px 0 #ead9df}
 @media(max-width:640px){#ask .go .big{flex:1 1 100%}}
+.ab-who{grid-template-columns:minmax(0,480px) minmax(0,1fr)}.ab-who figure{position:relative;border-radius:var(--r);overflow:hidden;background:#000}.ab-who figure img{border-radius:0;display:block}.ab-who figcaption{position:absolute;left:16px;bottom:16px;background:var(--sun);color:var(--deep);font-weight:700;font-size:16px;padding:10px 18px;border-radius:99px}.ab-who h3{font-size:clamp(38px,4.400vw,68px)}.ab-who p a{color:#fff;text-underline-offset:4px;font-weight:600}
+@media(max-width:940px){.ab-who{grid-template-columns:minmax(0,1fr)}.ab-who figure{max-width:480px}.ab-who img{max-width:none}}

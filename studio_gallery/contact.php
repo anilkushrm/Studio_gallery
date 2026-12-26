@@ -32,7 +32,7 @@ page_head('Contact us – ' . site_name(), 'Talk to the ' . site_name() . ' team
   <p class="tip">Your own <?= $wa && $em ? 'WhatsApp or email app' : ($wa ? 'WhatsApp' : 'email app') ?> opens with the message ready. You press send there.</p>
 </form><?php endif ?>
 <div class="ct-side">
-  <div><h2>Who you are talking to</h2><img src="assets/img/founder.webp" alt="Anil Sharma, Founder &amp; CEO" width="600" height="600" loading="lazy"><p><b>Anil Sharma</b><br>Founder &amp; CEO, and the maker of <a href="https://aiphotoflow.in/" target="_blank" rel="noopener">Ai PhotoFlow</a></p><a href="about">Read about us</a></div>
+  <div><h2>Who you are talking to</h2><img src="assets/img/founder.webp" alt="Anil Kumar Sharma, Founder &amp; CEO" width="600" height="600" loading="lazy"><p><b>Anil Kumar Sharma</b><br>Founder &amp; CEO, and the maker of <a href="https://aiphotoflow.in/" target="_blank" rel="noopener">Ai PhotoFlow</a></p><a href="about">Read about us</a></div>
 <?php if ($ad): ?><div><h2>Address</h2><p><b><?= h(biz_name()) ?></b><br><?= nl2br(h($ad)) ?></p></div><?php elseif (biz_name() !== site_name()): ?><div><h2>Business</h2><p><b><?= h(biz_name()) ?></b></p></div><?php endif ?>
   <div><h2>Quick answers</h2><p><a href="pricing">Plans and price</a><br><a href="pricing#payment-terms">Payment terms</a><br><a href="refund">Cancellation and refund</a><br><a href="app#/login">Log in or reset your password</a></p></div>
 </div></div>

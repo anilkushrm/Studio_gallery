@@ -1,8 +1,6 @@
 <?php
 require __DIR__ . '/lib/site.php';
 $n = h(site_name()); $trial = (int)setting('trial_days', '0'); $wa = wa_url('Hello, I want to know more about ' . site_name() . '.');
-// People shown on the page. Add only people who really work on this service: name, role, text, photo in assets/img
-$team = [['Anil Sharma', 'Founder & CEO', 'Anil also leads Ai PhotoFlow, the Mac and Windows app that selects and edits wedding photos. ' . site_name() . ' does the next part of the same job: it keeps the finished wedding and takes it to the family.', 'founder']];
 page_head('About us – ' . site_name(), site_name() . ' is storage made only for wedding photographers and studios, from the makers of Ai PhotoFlow. Read why we built it and who runs it.', 'about');
 ?>
 <section class="phead ab-top"><div class="in"><div><h1>Built for the scale of a wedding</h1><p>From the makers of Ai PhotoFlow. <?= $n ?> keeps every function of every wedding you shoot, and brings the couple’s album selection back to you.</p>
@@ -29,10 +27,13 @@ page_head('About us – ' . site_name(), site_name() . ' is storage made only fo
 <div><h3>A person answers</h3><p>Message us on WhatsApp, call or email. You reach the team that builds <?= $n ?>.</p></div>
 </div></div></section>
 
-<section class="ab-team" id="team"><div class="in"><h2>Who runs it</h2>
-<?php foreach ($team as [$who, $role, $txt, $img]): ?><div class="ab-who"><img src="assets/img/<?= h($img) ?>.webp" alt="<?= h($who . ', ' . $role) ?>" width="600" height="600" loading="lazy"><div><h3><?= h($who) ?></h3><b><?= h($role) ?></b><p><?= h($txt) ?></p>
-<p class="ab-links"><a href="https://aiphotoflow.in/" target="_blank" rel="noopener">aiphotoflow.in</a><a href="https://www.youtube.com/@QuickartPhotographyAcademy/videos" target="_blank" rel="noopener">YouTube</a><a href="https://www.instagram.com/quick.art.photography.academy/" target="_blank" rel="noopener">Instagram</a><a href="https://www.facebook.com/Quick.art.Photography.Academy" target="_blank" rel="noopener">Facebook</a></p></div></div>
-<?php endforeach ?></div></section>
+<section class="ab-team" id="team"><div class="in"><h2>The founder</h2>
+<div class="ab-who"><figure><img src="assets/img/anil.webp" alt="Anil Kumar Sharma with a laptop" width="1000" height="1000" loading="lazy"><figcaption>10+ Years Filmmaking Experience</figcaption></figure><div><h3>Anil Kumar Sharma</h3><b>Founder &amp; CEO | AI Product Developer | Creative Educator</b>
+<?php /* Same text as quickartphotography.in/about-us. Change it on every website together. */ ?>
+<div lang="hi-Latn"><p>Anil Kumar Sharma AI aur creative technology ke kshetra mein kaam karte hain. Woh <a href="https://aiphotoflow.in/" target="_blank" rel="noopener">AI Photo Flow</a>, <a href="https://aivideoflow.in/" target="_blank" rel="noopener">AI Video Flow</a> aur <a href="https://aibotflow.in/" target="_blank" rel="noopener">AI Bot Flow</a> ke founder aur developer hain, aur in platforms ke product development aur operations mein sakriya roop se jude hue hain.</p>
+<p>Woh <a href="https://quickartphotography.in/" target="_blank" rel="noopener">Quick Art Photography Academy</a> bhi chalate hain, jahan photography aur video editing ki intensive practical training di jaati hai. Unka focus sirf software chalana sikhana nahi, balki students ko independent studio owners aur high-earning wedding filmmakers banana hai.</p></div>
+<p class="ab-links"><a href="https://www.youtube.com/@QuickartPhotographyAcademy/videos" target="_blank" rel="noopener">Free tutorials on YouTube</a><a href="https://www.instagram.com/quick.art.photography.academy/" target="_blank" rel="noopener">Instagram</a><a href="https://www.facebook.com/Quick.art.Photography.Academy" target="_blank" rel="noopener">Facebook</a></p></div></div>
+</div></section>
 
 <section class="ab-two"><div class="in"><h2>Two tools for one wedding</h2><div class="ab-pair">
 <a href="https://aiphotoflow.in/" target="_blank" rel="noopener"><h3>Ai PhotoFlow</h3><p>Select the best shots, correct colour and retouch skin on your own Mac or Windows computer.</p><u>Visit aiphotoflow.in</u></a>
