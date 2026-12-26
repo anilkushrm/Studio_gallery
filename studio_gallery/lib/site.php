@@ -5,7 +5,7 @@ require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 require_once __DIR__ . '/jobs.php';
 
-const SITE_V = '202612261032';
+const SITE_V = '202612261049';
 const POLICY_DATE = '26 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }

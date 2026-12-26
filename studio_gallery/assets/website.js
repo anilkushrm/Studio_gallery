@@ -9,9 +9,8 @@ SG.websitePage = async function ({ $app, nav, bindNav, user }) {
 
   function render() {
     const s = j.site, hasPhone = user.studio.phone || user.phone;
-    $app.innerHTML = nav('w') + `<main class="wrap ws"><div class="head"><div><h1>My website</h1><p class="sub">${s.blocked ? 'Stopped by the admin. Please contact us.' : s.public ? `Live at <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https?:\/\/|\/$/g, ''))}</a>` : s.live ? 'Paused, because your plan is not active.' : 'Fill in your details, check the preview, then launch.'}</p></div>
-      <div class="btnrow">${s.public ? '<button class="btn" id="copyUrl">Copy link</button><button class="btn" id="qrUrl">QR code</button>' : ''}<a class="btn" id="openPrev" target="_blank" href="${esc(s.path_url)}">${s.public ? 'Open' : 'Preview'}</a>
-        <button class="btn" id="save">Save</button><button class="btn ${s.live ? 'danger-outline' : 'pri'}" id="launch">${s.live ? 'Turn off' : 'Launch website'}</button></div></div>
+    $app.innerHTML = nav('w') + SG.band({ title: 'My website', sub: s.blocked ? 'Stopped by the admin. Please contact us.' : s.public ? `Live at <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https?:\/\/|\/$/g, ''))}</a>` : s.live ? 'Paused, because your plan is not active.' : 'Fill in your details, check the preview, then launch.',
+      actions: `${s.live ? '' : '<button class="btn gold big" id="launch">Launch website</button>'}<button class="btn ${s.live ? 'gold' : 'ghost'} big" id="save">Save</button><a class="btn ghost big" id="openPrev" target="_blank" href="${esc(s.path_url)}">${s.public ? 'Open' : 'Preview'}</a>${s.public || s.live ? `<button class="btn ghost big rnd" id="moreW" aria-label="More" aria-haspopup="menu">${SG.icon('more')}</button>` : ''}` }) + `<main class="wrap ws">
       <div class="wsg"><form id="wf">
         <section class="panel"><h4>Website address</h4><label for="wSlug">Address</label><div class="pfx"><span>${esc(s.prefix.replace(/^https?:\/\//, ''))}</span><input id="wSlug" name="slug" required minlength="3" maxlength="40" value="${esc(s.slug)}" autocapitalize="none" spellcheck="false"></div>
           <p class="hint">${s.live ? 'If you change this, the old address stops working.' : 'Use English letters, numbers and dashes.'}</p></section>
@@ -27,9 +26,9 @@ SG.websitePage = async function ({ $app, nav, bindNav, user }) {
           <div class="wph" id="wph">${j.photos.map((p) => `<figure data-id="${p.id}"><img loading="lazy" src="studio.php?img=${p.id}&z=t" alt="">${(s.cover || j.photos[0].id) === p.id ? '<span class="chip ok">Main photo</span>' : ''}
             <select aria-label="Function" data-cat>${['', ...j.cats].map((c) => `<option value="${c}" ${c === p.cat ? 'selected' : ''}>${c || 'No function'}</option>`).join('')}</select>
             <div><button type="button" data-do="cover" title="Show on top of the website">Main</button><button type="button" data-do="first" title="Show first in the portfolio">First</button><button type="button" data-do="delete" class="red">Delete</button></div></figure>`).join('')}
-            ${j.photos.length < j.max_photos ? '<label class="addp"><input type="file" id="addP" accept="image/jpeg,image/png,image/webp" multiple hidden><b>＋ Add photos</b><small id="addMsg">JPG, PNG or WEBP</small></label>' : ''}</div>
+            ${j.photos.length < j.max_photos ? `<label class="addp"><input type="file" id="addP" accept="image/jpeg,image/png,image/webp" multiple hidden>${SG.icon('plus')}<b>Add photos</b><small id="addMsg">JPG, PNG or WEBP</small></label>` : ''}</div>
           <label class="switch"><input type="checkbox" name="permission" value="1" ${s.permission ? 'checked' : ''}> I have permission from the people in these photos to show them publicly</label></section>
-        <section class="panel"><h4>Services and prices</h4><p class="sub">Leave the price empty to show “Ask for price”.</p><div id="svcs">${(s.services.length ? s.services : [{}]).map(row).join('')}</div><button type="button" class="btn sm" id="addSvc">＋ Add service</button></section>
+        <section class="panel"><h4>Services and prices</h4><p class="sub">Leave the price empty to show “Ask for price”.</p><div id="svcs">${(s.services.length ? s.services : [{}]).map(row).join('')}</div><button type="button" class="btn sm" id="addSvc">${SG.icon('plus')}Add service</button></section>
         <section class="panel"><h4>How clients reach you</h4>
           <label class="switch"><input type="checkbox" name="show_phone" value="1" ${s.show_phone ? 'checked' : ''}> Show my number ${hasPhone ? `(${esc(hasPhone)})` : '(add it in My profile)'} with a WhatsApp button</label>
           <label class="switch"><input type="checkbox" name="show_email" value="1" ${s.show_email ? 'checked' : ''}> Show my email (${esc(user.email)})</label>
@@ -47,7 +46,7 @@ SG.websitePage = async function ({ $app, nav, bindNav, user }) {
       <div class="linkrow"><input id="dName" aria-label="Your domain" placeholder="vermafilms.com" value="${esc(d.name)}" autocapitalize="none" spellcheck="false"><button type="button" class="btn" id="dSave">Save</button>${d.name ? '<button type="button" class="btn danger-outline" id="dDel">Remove</button>' : ''}</div>
       ${d.name && d.status === 'waiting' ? `<p class="sub">Open the DNS settings where you bought the domain and add these two records. Do not change MX records, they are for your email.</p>
         <table class="dns"><tr><th>Type</th><th>Name</th><th>Value</th></tr><tr><td>A</td><td>@</td><td>${ip ? `<code>${esc(ip)}</code>` : 'Ask the admin'}</td></tr><tr><td>CNAME</td><td>www</td><td><code>${esc(d.name)}</code></td></tr></table>
-        ${d.checked ? `<p class="${d.dns ? 'okt' : 'badt'}">${d.dns ? '✓ Your domain points to us. The admin will turn it on.' : esc(d.note)}</p>` : ''}<p class="hint">This can take from a few minutes up to 48 hours.</p><button type="button" class="btn sm" id="dCheck">Check connection</button>`
+        ${d.checked ? `<p class="${d.dns ? 'okt' : 'badt'}">${d.dns ? 'Your domain points to us. The admin will turn it on.' : esc(d.note)}</p>` : ''}<p class="hint">This can take from a few minutes up to 48 hours.</p><button type="button" class="btn sm" id="dCheck">Check connection</button>`
         : d.name ? '' : '<p class="hint">Buy a domain from any company, then write it here.</p>'}</section>`;
   }
 
@@ -72,12 +71,13 @@ SG.websitePage = async function ({ $app, nav, bindNav, user }) {
     f.addEventListener('input', () => { dirty = true; $('pvMsg').innerHTML = '<b>You have unsaved changes.</b> Save to see them here.'; });
     f.addEventListener('submit', (e) => { e.preventDefault(); act(e.submitter, save); });
     $('save').onclick = () => { if (f.reportValidity()) act($('save'), save); };
-    $('launch').onclick = () => {
-      if (j.site.live) { if (confirm('Turn off your website? Nothing is deleted, you can launch it again.')) act($('launch'), async () => { await keep(); j = await api('site_launch', { on: 0 }); }); return; }
+    const launch = () => {
+      if (j.site.live) { if (confirm('Turn off your website? Nothing is deleted, you can launch it again.')) act($('moreW'), async () => { await keep(); j = await api('site_launch', { on: 0 }); }); return; }
       if (f.reportValidity()) act($('launch'), async () => { await save(); j = await api('site_launch', { on: 1 }); });
     };
-    $('copyUrl') && ($('copyUrl').onclick = () => SG.copy(j.site.url));
-    $('qrUrl') && ($('qrUrl').onclick = () => SG.qr(j.site.url, user.studio.name || user.name, j.site.city, 'Scan to see our work', 'Print it on your visiting card or shop board. It opens your website.').catch((e) => toast(e.message, true)));
+    if ($('launch')) $('launch').onclick = launch;
+    const qr = () => SG.qr(j.site.url, user.studio.name || user.name, j.site.city, 'Scan to see our work', 'Print it on your visiting card or shop board. It opens your website.').catch((e) => toast(e.message, true));
+    if ($('moreW')) $('moreW').onclick = () => SG.menu($('moreW'), [...(j.site.public ? [['copy', 'Copy link', () => SG.copy(j.site.url)], ['qr', 'QR code', qr]] : []), ['close', 'Turn off website', launch, 'red']]);
     $('addSvc').onclick = () => { if (document.querySelectorAll('.svc').length >= 10) return toast('Up to 10 services', true); $('svcs').insertAdjacentHTML('beforeend', row()); $('svcs').lastElementChild.querySelector('input').focus(); };
     $('svcs').addEventListener('click', (e) => { const b = e.target.closest('[data-rmsvc]'); if (b) { b.closest('.svc').remove(); dirty = true; } });
     $('addP') && ($('addP').onchange = (e) => addPhotos([...e.target.files]));

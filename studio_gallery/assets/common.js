@@ -24,6 +24,7 @@ const SG = {
   dateTime: (ts) => ts ? new Date(ts * 1000).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—',
   bytes(b) { b = Number(b || 0); const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i ? b.toFixed(1) : b) + ' ' + u[i]; },
   toast(msg, err = false) {
+    document.querySelector('.toast')?.remove();
     const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
     document.body.appendChild(t); setTimeout(() => t.remove(), err ? 5000 : 2600);
   },
@@ -39,9 +40,55 @@ const SG = {
     try { return await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
   },
   waLink(num, text) { const d = String(num || '').replace(/\D/g, '').replace(/^0+/, ''); return d ? `https://wa.me/${d.length === 10 ? '91' + d : d}?text=${encodeURIComponent(text || '')}` : ''; },
-  copy: async (text) => { try { await navigator.clipboard.writeText(text); } catch { const i = document.createElement('textarea'); i.value = text; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); } SG.toast('Copied ✓'); },
+  copy: async (text) => { try { await navigator.clipboard.writeText(text); } catch { const i = document.createElement('textarea'); i.value = text; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); } SG.toast('Copied'); },
 };
 
+// Line icons, one style everywhere
+SG.icon = (() => {
+  const P = {
+    down: '<path d="M12 4v11m-4.500-4 4.500 4.500 4.500-4.500M5 20h14"/>', up: '<path d="M12 16V5m-4.500 4L12 4.500 16.500 9M5 20h14"/>', play: '<path d="M8 5.500v13l10.500-6.500z"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+    more: '<circle cx="5.500" cy="12" r="1.300"/><circle cx="12" cy="12" r="1.300"/><circle cx="18.500" cy="12" r="1.300"/>', check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>', back: '<path d="m14.500 5-7 7 7 7"/>', next: '<path d="m9.500 5 7 7-7 7"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>', heart: '<path d="M12 19.500S4 14.800 4 9.300A4.300 4.300 0 0 1 12 7a4.300 4.300 0 0 1 8 2.300c0 5.500-8 10.200-8 10.200z"/>',
+    copy: '<rect x="8.500" y="8.500" width="11" height="11" rx="2"/><path d="M15.500 8.500V6.500a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>', qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2.500v2.500M20 14v6h-6v-1.500"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1"/>', edit: '<path d="M5 19l1-4L16.500 4.500l3 3L9 18z"/>', trash: '<path d="M5 7h14M10 4h4M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/>',
+    image: '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4.500 17 5-4 3 2.500 3.500-3.500 4 4"/>', list: '<path d="M9 6.500h11M9 12h11M9 17.500h11M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>', tune: '<path d="M4 8h9m5 0h2M4 16h2m5 0h9"/><circle cx="15.500" cy="8" r="2.300"/><circle cx="8.500" cy="16" r="2.300"/>',
+    face: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 10v.5M15 10v.5M9 14.500c1.800 1.600 4.200 1.600 6 0"/>', lock: '<path d="M7 11V8.500a5 5 0 0 1 9.500-2M5.500 11h13v9h-13z"/>', chat: '<path d="M4 20l1.200-4.200A8 8 0 1 1 8.300 19z"/>', phone: '<path d="M6 4h3l1.500 4-2 1.500a11 11 0 0 0 6 6l1.500-2 4 1.500v3a2 2 0 0 1-2 2A16 16 0 0 1 4 6a2 2 0 0 1 2-2z"/>',
+    camera: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/>',
+  };
+  return (k) => `<svg class="ic ic-${k}" viewBox="0 0 24 24" aria-hidden="true">${P[k]}</svg>`;
+})();
+// Small menu under a button. items: [icon, label, function or link, 'red' for danger]
+SG.menu = function (btn, items) {
+  const again = document.querySelector('.menu')?.owner === btn;
+  document.querySelector('.menu')?.shut();
+  if (again) return;
+  const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu'); m.owner = btn;
+  m.innerHTML = items.map(([ic, label, to, cls], i) => (typeof to === 'string' ? `<a role="menuitem" class="${cls || ''}" href="${SG.esc(to)}">${SG.icon(ic)}${label}</a>` : `<button type="button" role="menuitem" class="${cls || ''}" data-i="${i}">${SG.icon(ic)}${label}</button>`)).join('');
+  document.body.appendChild(m);
+  const b = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(10, Math.min(b.right - w, innerWidth - w - 10)) + 'px';
+  m.style.top = (b.bottom + 8 + h > innerHeight - 10 ? Math.max(10, b.top - 8 - h) : b.bottom + 8) + 'px';
+  const out = (e) => { if (!m.contains(e.target) && !btn.contains(e.target)) m.shut(); };
+  const key = (e) => {
+    const all = [...m.children], i = all.indexOf(document.activeElement);
+    if (e.key === 'Escape') { m.shut(); btn.focus(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus(); }
+  };
+  const shut = () => m.shut();
+  m.shut = () => { m.remove(); btn.setAttribute('aria-expanded', false); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key); removeEventListener('scroll', shut); removeEventListener('hashchange', shut); };
+  m.addEventListener('click', (e) => { const x = e.target.closest('[role=menuitem]'); if (!x) return; m.shut(); if (x.dataset.i) items[x.dataset.i][2](); });
+  document.addEventListener('pointerdown', out, true); document.addEventListener('keydown', key); addEventListener('scroll', shut, { passive: true }); addEventListener('hashchange', shut);
+  btn.setAttribute('aria-expanded', true); m.firstElementChild.focus({ preventScroll: true });
+};
+// Dark band with the page title, as on the public website. photos: up to three pictures beside it
+SG.band = ({ crumb = '', title, sub = '', actions = '', photos = [], cls = '' }) => `<section class="band ${cls}"><div class="band-in"><div class="band-t">${crumb}<h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}${actions ? `<div class="btnrow">${actions}</div>` : ''}</div>
+  ${photos.length === 3 ? `<div class="pile" aria-hidden="true">${photos.map((u) => `<img src="${SG.esc(u)}" alt="">`).join('')}</div>` : ''}</div></section>`;
+// The header is light on the page and see-through on the dark band
+(() => {
+  const tone = () => { const h = document.querySelector('.nav'); if (h) { const b = document.querySelector('.band'); h.classList.toggle('ondark', !!b && b.getBoundingClientRect().bottom > 50); } };
+  addEventListener('scroll', tone, { passive: true });
+  const app = document.getElementById('app'); if (app) new MutationObserver(tone).observe(app, { childList: true });
+})();
 // Header and footer of the studio account and the admin panel (same look as the public website)
 // A big photo made small enough to open fast on a client's phone (the original is sent if the browser cannot read it)
 SG.shrink = async function (file, max, keepUnder = 900000) {
@@ -95,11 +142,11 @@ SG.lightbox = function (items, start, opts = {}) {
     const it = items[i];
     const media = it.is_video ? `<video src="${it.view}" controls autoplay playsinline></video>` : `<img src="${it.view}" alt="">`;
     lb.innerHTML = `<div class="lb-top"><span>${i + 1} / ${items.length}</span><span class="sp"></span>
-      ${opts.select ? `<button class="lb-btn ${it.selected ? 'on' : ''}" data-a="sel">♥ ${it.selected ? 'Selected' : 'Select'}</button>` : ''}
-      ${it.download ? `<a class="lb-btn" href="${it.download}">⬇ Download</a>` : ''}
-      <button class="lb-btn" data-a="x">✕ Close</button></div>
+      ${opts.select ? `<button class="lb-btn ${it.selected ? 'on' : ''}" data-a="sel">${SG.icon('heart')}${it.selected ? 'Selected' : 'Select'}</button>` : ''}
+      ${it.download ? `<a class="lb-btn" href="${it.download}">${SG.icon('down')}<span>Download</span></a>` : ''}
+      <button class="lb-btn" data-a="x" aria-label="Close">${SG.icon('close')}</button></div>
       ${media}
-      ${items.length > 1 ? '<button class="nav-l" data-a="p">‹</button><button class="nav-r" data-a="n">›</button>' : ''}`;
+      ${items.length > 1 ? `<button class="nav-l" data-a="p" aria-label="Previous">${SG.icon('back')}</button><button class="nav-r" data-a="n" aria-label="Next">${SG.icon('next')}</button>` : ''}`;
   }
   lb.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
@@ -159,7 +206,7 @@ SG.qr = async function (url, title, studio, scan = 'Scan to see the photos', use
   text(studio, 1130, 44, 700, '#5a0f2c');
   const png = c.toDataURL('image/png');
   SG.modal(`<h3>QR code</h3><p class="sub">${use}</p><img class="qrimg" src="${png}" alt="QR code for ${SG.esc(title)}">
-    <div class="row-end"><button class="btn" data-close>Close</button><a class="btn pri" href="${png}" download="${SG.esc(title.replace(/[\\/:*?"<>|]/g, '_'))} - QR.png">⬇ Download QR</a></div>`);
+    <div class="row-end"><button class="btn" data-close>Close</button><a class="btn pri" href="${png}" download="${SG.esc(title.replace(/[\\/:*?"<>|]/g, '_'))} - QR.png">${SG.icon('down')}Download QR</a></div>`);
 };
 
 // Download many files.
@@ -207,7 +254,7 @@ SG.downloadMany = async function (items, folderName) {
       catch { try { await saveOne(it); done++; } catch { failed.push(it.file_name); } }   // one retry
       show();
     }
-    msg.textContent = `Done ✓ ${done} files saved in folder “${safe(folderName)}”${failed.length ? ` · ${failed.length} failed` : ''}`;
+    msg.textContent = `Done. ${done} files saved in folder “${safe(folderName)}”${failed.length ? ` · ${failed.length} failed` : ''}`;
     fl.textContent = failed.length ? 'Not downloaded (try again): ' + failed.slice(0, 8).join(', ') + (failed.length > 8 ? '…' : '') : '';
     bar.style.width = '100%';
     return;
@@ -224,14 +271,14 @@ SG.downloadMany = async function (items, folderName) {
   if (cur.length) parts.push({ items: cur, size: curSize });
   const zipUrl = (p, i) => 'api.php?r=zip&ids=' + p.items.map((it) => it.id).join(',') + (token ? '&t=' + encodeURIComponent(token) : '')
     + (flat ? '&flat=1' : '') + '&name=' + encodeURIComponent(safe(folderName) + (parts.length > 1 ? ` - part ${i + 1} of ${parts.length}` : ''));
-  const rows = parts.map((p, i) => `<a class="btn gold dlpart" href="${SG.esc(zipUrl(p, i))}" download>⬇ ${parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'Download ZIP'} · ${p.items.length} files · about ${SG.bytes(p.size)}</a>`)
-    .concat(singles.map((it) => `<a class="btn dlpart" href="${SG.esc(it.download)}" download>⬇ ${SG.esc(it.file_name)} · ${SG.bytes(guess(it))}</a>`));
+  const rows = parts.map((p, i) => `<a class="btn gold dlpart" href="${SG.esc(zipUrl(p, i))}" download>${SG.icon('down')}${parts.length > 1 ? `Part ${i + 1} of ${parts.length}` : 'Download ZIP'} · ${p.items.length} files · about ${SG.bytes(p.size)}</a>`)
+    .concat(singles.map((it) => `<a class="btn dlpart" href="${SG.esc(it.download)}" download>${SG.icon('down')}${SG.esc(it.file_name)} · ${SG.bytes(guess(it))}</a>`));
   SG.modal(`<h3>Download ${items.length} files</h3>
     <p class="sub">${rows.length > 1 ? 'This is a big download, so it is split into parts. Tap each button one by one and wait for it to finish.' : 'Your files come as one ZIP file. Open it after the download to see all photos and videos.'}</p>
     <div class="dlparts">${rows.join('')}</div>
     <p class="hint" style="margin-top:10px">Keep this page open while downloading. If nothing downloads (for example inside WhatsApp), open this link in Chrome or Safari. On a computer, Chrome or Edge saves the files straight into a folder.</p>
     <div class="row-end"><button class="btn" data-close>Close</button></div>`, (d) => {
-    d.querySelectorAll('.dlpart').forEach((a) => a.addEventListener('click', () => { a.classList.add('done'); if (!a.textContent.startsWith('✓')) a.textContent = '✓ ' + a.textContent.replace('⬇ ', ''); }));
+    d.querySelectorAll('.dlpart').forEach((a) => a.addEventListener('click', () => { a.classList.add('done'); a.querySelector('.ic').outerHTML = SG.icon('check'); }));
   });
 };
 

@@ -1,6 +1,6 @@
 // Studio Gallery – user website (app.html; the public home page is index.php). Hash routes: #/login #/register #/dashboard #/g/ID #/selections #/plan #/account
 (() => {
-  const { api, esc, n, toast, modal } = SG;
+  const { api, esc, n, toast, modal, icon, band, menu } = SG;
   const $app = document.getElementById('app');
   const state = { user: null, site: {} };
 
@@ -33,7 +33,7 @@
       window.scrollTo(0, 0);
     } catch (e) {
       if (e.code === 'LOGIN') { state.user = null; return renderAuth('login'); }
-      $app.innerHTML = nav('') + `<main class="wrap"><div class="flash err">${esc(e.message)}</div><a class="btn" href="#/dashboard">← Back</a></main>`;
+      $app.innerHTML = nav('') + `<main class="wrap"><div class="flash err">${esc(e.message)}</div><a class="btn" href="#/dashboard">${icon('back')}My galleries</a></main>`;
     }
   }
 
@@ -48,8 +48,9 @@
     return SG.header({ site: state.site.name, home: './', user: u, chip: planChip,
       links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/website', 'My website', active === 'w'], ['#/plan', 'Plan', active === 'p']],
       menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin', 'Admin panel']] : []), ['./', 'Open website']],
-    }) + (active === 'p' ? '' : expiryBanner());
+    });
   }
+  const count = (x, one, many = one + 's') => `${n(x)} ${+x === 1 ? one : many}`;
   // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
   function planDaysLeft() {
     const u = state.user;
@@ -67,9 +68,9 @@
     if (left === null || left > 7) return '';
     const what = u.trial ? 'free trial' : 'plan';
     const msg = u.plan_active
-      ? `<b>⚠️ Your ${what} ends ${left <= 1 ? 'within a day' : 'in ' + left + ' days'} (${SG.date(u.plan_expires_at)}).</b> <span>Recharge so your client links keep working. ${keepLine()}</span>`
-      : `<b>⛔ Your ${what} ended on ${SG.date(u.plan_expires_at)}.</b> <span>Uploads and client links are paused. ${keepLine() || 'Recharge to start again.'}</span>`;
-    return `<div class="expbar ${u.plan_active ? '' : 'over'}"><div class="wrap">${msg}<a class="btn sm gold" href="#/plan">Recharge now →</a></div></div>`;
+      ? `<b>Your ${what} ends ${left <= 1 ? 'within a day' : 'in ' + left + ' days'} (${SG.date(u.plan_expires_at)}).</b> <span>Recharge so your client links keep working. ${keepLine()}</span>`
+      : `<b>Your ${what} ended on ${SG.date(u.plan_expires_at)}.</b> <span>Uploads and client links are paused. ${keepLine() || 'Recharge to start again.'}</span>`;
+    return `<div class="expbar ${u.plan_active ? '' : 'over'}">${msg}<a class="btn sm gold" href="#/plan">Recharge now</a></div>`;
   }
   function bindNav() {
     document.getElementById('logout')?.addEventListener('click', async () => { await api('logout', {}); await loadMe(); go('#/login'); });
@@ -79,7 +80,7 @@
     if (u.role === 'admin' || u.plan_active || u.plan_expires_at) return '';
     return `<div class="planbar expired"><b>${u.plan_expires_at ? 'Your plan has expired.' : 'Choose a plan to start uploading.'}</b>
       <span class="muted">You can still see and download your files. Uploading and new galleries need an active plan.</span><div class="sp"></div>
-      <a class="btn gold" href="#/plan">See plans →</a></div>`;
+      <a class="btn gold" href="#/plan">See plans</a></div>`;
   }
 
   // ------------------------------------------------------------------ login / register / forgot
@@ -90,7 +91,7 @@
       <div class="auth-hero"><a class="logo light" href="./"><i></i>${esc(state.site.name)}</a>
         <div><h2>Every wedding, in <mark>one place</mark></h2>
         <p>Unlimited storage made only for wedding studios. Keep every function, share one private link and get the album selection back.</p>
-        <ul><li>Unlimited photos and films</li><li>Private client links</li><li>Album selection on the phone</li></ul></div>
+        <ul><li>Unlimited photos and videos</li><li>Private client links</li><li>Album selection on the phone</li></ul></div>
         <div class="auth-pile" aria-hidden="true"><i></i><i></i><i></i></div></div>
       <div class="auth-side"><div class="auth-box">
         <h1>${reg ? 'Create your account' : 'Welcome back'}</h1>
@@ -105,7 +106,7 @@
           <label>Password</label><input name="password" type="password" required minlength="${reg ? 8 : 6}" placeholder="${reg ? 'At least 8 characters' : 'Your password'}" autocomplete="${reg ? 'new-password' : 'current-password'}">
           ${reg ? '<label>Confirm password</label><input name="password2" type="password" required minlength="8" placeholder="Type password again" autocomplete="new-password">' : ''}
           <label class="showpw"><input type="checkbox" data-showpw> Show password</label>
-          <button class="btn pri block">${reg ? 'Create account →' : 'Log in →'}</button>
+          <button class="btn pri block">${reg ? 'Create account' : 'Log in'}</button>
         </form>
         ${reg ? '' : '<p class="note"><a href="#" id="forgot">Forgot password?</a></p>'}
         <p class="note">${reg ? 'Already have an account? <a href="#/login">Log in</a>' : 'New here? <a href="#/register">Create an account</a>'}</p>
@@ -147,9 +148,9 @@
 
   // ------------------------------------------------------------------ dashboard
   function statusChip(g) {
-    if (g.submitted_at) return `<span class="chip ok">✓ Selection submitted · ${n(g.sel_count)}</span>`;
-    if (g.sel_count > 0) return `<span class="chip sel">♥ Selected ${n(g.sel_count)}</span>`;
-    if (g.media_count > 0) return '<span class="chip wait"><span class="dot"></span>Waiting for client</span>';
+    if (g.submitted_at) return `<span class="chip ok">${icon('heart')}${n(g.sel_count)} submitted</span>`;
+    if (g.sel_count > 0) return `<span class="chip sel">${icon('heart')}${n(g.sel_count)} selected</span>`;
+    if (g.media_count > 0) return '<span class="chip wait">Waiting for client</span>';
     return '<span class="chip gray">Empty</span>';
   }
 
@@ -159,24 +160,26 @@
     const gs = j.galleries;
     const t = { photos: 0, videos: 0, waiting: 0 };
     gs.forEach((g) => { t.photos += g.photo_count; t.videos += g.video_count; if (g.media_count && !g.submitted_at) t.waiting++; });
-    $app.innerHTML = nav('g') + `<main class="wrap">
-      ${planBar()}
+    const facts = [t.photos ? count(t.photos, 'photo') : '', t.videos ? count(t.videos, 'video') : '', t.waiting ? `${n(t.waiting)} waiting for the client` : ''].filter(Boolean).join(', ');
+    const covers = gs.filter((g) => g.cover_id).slice(0, 3).map((g) => `api.php?r=thumb&id=${g.cover_id}`);
+    $app.innerHTML = nav('g') + band({ title: 'My galleries', sub: gs.length ? `${count(gs.length, 'gallery', 'galleries')}${facts ? '. ' + facts + '.' : ''}` : `Welcome, ${esc(state.user.name)}. Make one gallery for each wedding.`,
+      actions: `<button class="btn gold big" id="newg">${icon('plus')}New gallery</button>`, photos: covers.length === 3 ? covers : ['haldi2', 'mehndi2', 'wed1'].map((x) => `assets/img/${x}.webp`) }) + `<main class="wrap">
+      ${expiryBanner()}${planBar()}
       ${!state.site.smug_connected ? '<div class="flash warn">Storage is not connected yet, so uploads will not work. Please contact the admin.</div>' : ''}
-      <div class="top"><div><h1>My Galleries</h1><p class="sub">Welcome, ${esc(state.user.name)}. Each gallery is one event / shoot.</p></div>
-        <button class="btn pri" id="newg">＋ New Gallery</button></div>
-      <div class="stats">
-        <div class="stat"><span>Galleries</span><b>${n(gs.length)}</b></div><div class="stat"><span>Photos</span><b>${n(t.photos)}</b></div>
-        <div class="stat"><span>Videos</span><b>${n(t.videos)}</b></div><div class="stat"><span>Waiting for client</span><b>${n(t.waiting)}</b></div></div>
-      <div class="cards">${gs.map((g) => `<a class="card" href="#/g/${g.id}">
-          <div class="cover">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&id=${g.cover_id}" alt="">` : '<div class="cover-empty">No photos yet</div>'}</div>
-          <div class="b"><h3>${esc(g.title)}</h3><div class="m">${n(g.photo_count)} photos · ${n(g.video_count)} videos · ${SG.date(g.created_at)}</div>${statusChip(g)}</div></a>`).join('')}
-        <button class="newcard" id="newg2"><span class="plus">＋</span>Create a new gallery<small>Unlimited photos &amp; videos in each gallery</small></button>
-      </div></main>`;
+      ${gs.length > 6 ? `<label class="find">${icon('list')}<input id="findG" type="search" placeholder="Find a gallery" aria-label="Find a gallery"></label>` : ''}
+      <div class="gcards">${gs.map((g) => `<a class="gcard" href="#/g/${g.id}" data-name="${esc(g.title.toLowerCase())}">
+          <span class="gpic">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&id=${g.cover_id}" alt="">` : icon('image')}</span>
+          <span class="gchip">${statusChip(g)}</span>
+          <span class="gtxt"><b>${esc(g.title)}</b><small>${g.media_count ? [g.photo_count ? count(g.photo_count, 'photo') : '', g.video_count ? count(g.video_count, 'video') : ''].filter(Boolean).join(', ') : 'No photos yet'} · ${SG.date(g.created_at)}</small></span></a>`).join('')}
+        <button class="gnew" id="newg2"><span>${icon('plus')}</span><b>New gallery</b><small>One for each wedding</small></button>
+      </div>
+      ${gs.length ? '' : `<ol class="start"><li><b>Make a gallery</b>Name it after the couple.</li><li><b>Add the folders</b>Drop Haldi, Baraat and Phera together.</li><li><b>Send one link</b>The couple taps hearts, you get the album list.</li></ol>`}</main>`;
+    document.getElementById('findG')?.addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll('.gcard').forEach((c) => (c.hidden = !c.dataset.name.includes(q))); });
     bindNav();
     const newGallery = () => {
       if (!state.user.plan_active) { toast('Please buy a plan first.', true); return go('#/plan'); }
       modal(`<form><h3>New gallery</h3><p class="sub">Give it the event or shoot name.</p>
-        <input name="title" required maxlength="60" placeholder="e.g. Rahul &amp; Priya — Wedding" autofocus>
+        <input name="title" required maxlength="60" placeholder="e.g. Rahul &amp; Priya" autofocus>
         <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Create gallery</button></div></form>`, (d) => {
         const f = d.querySelector('form');
         f.addEventListener('submit', async (e) => {
@@ -199,7 +202,7 @@
   let refreshTimer = 0;
   const ALL = '\u0000all';
 
-  const busyNow = () => document.querySelector('.lb') || document.querySelector('dialog[open]');
+  const busyNow = () => document.querySelector('.lb, .menu, dialog[open]');
   function refreshGallerySoon(id, ms) {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
@@ -207,6 +210,13 @@
       if (busyNow()) return refreshGallerySoon(id, 3000);
       renderGallery(id).catch(() => {});
     }, ms);
+  }
+
+  // Three photos for the title band: the cover first, then photos from different folders
+  function photos0(media, g) {
+    const p = media.filter((m) => !m.is_video && m.state === 'ready'), seen = new Set(), first = p.find((m) => m.id === g.cover_media) || p[0];
+    const other = p.filter((m) => m !== first && !seen.has(m.folder) && seen.add(m.folder)), list = [...new Set([...other, ...p.filter((m) => m !== first)])].slice(0, 2);
+    return first && list.length === 2 ? [list[0], list[1], first].map((m) => `api.php?r=thumb&id=${m.id}`) : [];
   }
 
   async function renderGallery(id) {
@@ -223,72 +233,58 @@
     const shown = inScope.filter((m) => galleryFilter === 'all' || (galleryFilter === 'photos' && !m.is_video) || (galleryFilter === 'videos' && m.is_video) || (galleryFilter === 'selected' && m.selected));
     const openable = shown.filter(ready);
     const dl = (m) => ({ ...m, thumb: `api.php?r=thumb&id=${m.id}`, download: `api.php?r=download&id=${m.id}`, view: `api.php?r=view&id=${m.id}` });
-    const tab = (k, label, c) => `<a href="#" class="tab ${galleryFilter === k ? 'on' : ''}" data-f="${k}">${label} (${n(c)})</a>`;
+    const tab = (k, label, c) => `<a href="#" class="tab ${galleryFilter === k ? 'on' : ''}" data-f="${k}"${galleryFilter === k ? ' aria-current="true"' : ''}>${label} <i>${n(c)}</i></a>`;
     const canUpload = state.user.plan_active;
     const shareMsg = `Your photos from "${g.title}" are ready. View, select${g.allow_download ? ' and download' : ''} here: ${j.share_url}`;
     const target = galleryFolder || '';
-    const targetLabel = target ? '📁 ' + esc(target) : 'Main gallery (no folder)';
+    const nice = (f) => esc(f.replace(/ \/ /g, ' › '));
     const sending = media.filter((m) => m.state === 'uploading').length;
     for (const pid of [...picked]) if (!media.some((m) => m.id === pid)) picked.delete(pid);
     const tileHtml = (m) => {
       const oi = openable.indexOf(m);
-      const status = m.state === 'uploading' ? '<div class="tstate">☁️ Saving to cloud…</div>'
-        : m.state === 'failed' ? `<div class="tstate bad" title="${esc(m.error)}">✗ Not saved<br><small>${esc(m.error)}</small></div>` : '';
+      const status = m.state === 'uploading' ? '<div class="tstate">Saving to cloud…</div>'
+        : m.state === 'failed' ? `<div class="tstate bad" title="${esc(m.error)}">Not saved<br><small>${esc(m.error)}</small></div>` : '';
       return `<div class="tile ${m.selected ? 'selring' : ''} ${picked.has(m.id) ? 'picked' : ''} ${m.state !== 'ready' ? 'notready' : ''}" data-id="${m.id}" draggable="true">
           <img loading="lazy" src="api.php?r=thumb&id=${m.id}${m.state === 'ready' ? '' : '&s=' + m.state}" alt="${esc(m.file_name)}" ${oi >= 0 ? `data-open="${oi}"` : ''} draggable="false">
-          ${m.is_video ? '<span class="play">▶</span><span class="vbadge">VIDEO</span>' : ''}${status}
-          ${pickMode ? `<span class="pick">${picked.has(m.id) ? '✓' : ''}</span>` : `<button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" title="Select for print">♥</button>`}
-          ${pickMode ? '' : `<div class="hov">${oi >= 0 ? `<a href="#" data-open="${oi}">View</a><a href="api.php?r=download&id=${m.id}">⬇</a>` : ''}<button data-move="${m.id}" title="Move to folder">📁 Move</button>${m.is_video || !ready(m) ? '' : `<button data-cover="${m.id}" title="Use as the gallery cover">${g.cover_media === m.id ? '✓ Cover' : 'Cover'}</button>`}<button class="danger" data-del="${m.id}">Delete</button></div>`}
-          <div class="fname">${esc(m.file_name)}${m.folder && m.folder !== galleryFolder ? ' · 📁 ' + esc(m.folder) : ''}</div></div>`;
+          ${m.is_video ? `<span class="play">${icon('play')}</span>` : ''}${status}
+          ${pickMode ? `<span class="pick">${picked.has(m.id) ? icon('check') : ''}</span>` : `<button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" title="Select for the album" aria-label="Select for the album" aria-pressed="${!!m.selected}">${icon('heart')}</button><button class="tmore" data-more="${m.id}" aria-label="More for ${esc(m.file_name)}" aria-haspopup="menu">${icon('more')}</button>`}
+          <div class="fname">${esc(m.file_name)}</div></div>`;
     };
 
-    $app.innerHTML = nav('g') + `<main class="wrap">
-      <div class="crumb"><a href="#/dashboard">My Galleries</a> / ${esc(g.title)}${galleryFolder ? ' / 📁 ' + esc(galleryFolder) : ''}</div>
-      ${planBar()}
-      <div class="head"><div><h1>${esc(g.title)}</h1><p class="sub">${n(media.filter((m) => !m.is_video).length)} photos · ${n(media.filter((m) => m.is_video).length)} videos · ${n(folders.length)} folders · stored in cloud (SmugMug)${sending ? ` · <b>${n(sending)} saving to cloud…</b>` : ''}</p></div>
-        <div class="btnrow">${openable.some((m) => !m.is_video) ? '<button class="btn" id="play">▶ Slideshow</button>' : ''}<button class="btn" id="dlAll">⬇ Download ${galleryFolder !== null ? 'this folder' : 'all'}</button><button class="btn" id="rename">Rename</button><button class="btn danger-outline" id="delG">Delete gallery</button></div></div>
-      <div class="two">
-        <section class="panel"><h4>Upload photos &amp; videos</h4>
+    const nP = media.filter((m) => !m.is_video).length, nV = media.length - nP;
+    const pile = photos0(media, g);
+    const on = [g.allow_download ? 'Download' : '', nV && g.show_videos ? 'Videos' : '', g.face_search ? 'Selfie search' : ''].filter(Boolean);
+    $app.innerHTML = nav('g') + band({ crumb: `<a class="crumb" href="#/dashboard">${icon('back')}My galleries</a>`, title: esc(g.title), cls: 'gal',
+      sub: `${media.length ? [nP ? count(nP, 'photo') : '', nV ? count(nV, 'video') : ''].filter(Boolean).join(', ') + (folders.length ? ` in ${count(folders.length, 'folder')}` : '') : 'No photos yet. Drop the wedding folder below.'}${sending ? `. <b>${n(sending)} saving to cloud…</b>` : ''}`,
+      actions: `${openable.some((m) => !m.is_video) ? `<button class="btn ghost" id="play">${icon('play')}Slideshow</button>` : ''}${media.length ? `<button class="btn ghost" id="dlAll">${icon('down')}Download ${galleryFolder !== null ? 'this folder' : 'all'}</button>` : ''}<button class="btn ghost rnd" id="moreG" aria-label="More" aria-haspopup="menu">${icon('more')}</button>`, photos: pile }) + `<main class="wrap">
+      ${expiryBanner()}${planBar()}
+      <div class="deck">
+        <section class="dk up">
           ${canUpload ? `<label class="drop" id="drop"><input type="file" id="files" multiple accept="image/*,video/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.orf,.rw2">
-            <b>Drag &amp; drop photos, videos or whole folders here</b> or <u>browse files</u><br><small>Uploading into: <b>${targetLabel}</b> · folders you drop keep their names</small></label>
-            <div class="btnrow" style="margin-top:10px"><label class="btn sm">📁 Upload a whole folder<input type="file" id="dirs" webkitdirectory multiple hidden></label>
-            <label class="switch small-switch"><input type="checkbox" id="skipDup" ${localStorage.getItem('sg_skip_dup') === '0' ? '' : 'checked'}> Skip files already uploaded (same name)</label></div>`
-            : '<div class="flash warn">Your plan is not active. <a href="#/plan">Buy a plan</a> to upload.</div>'}
+            <span class="bigf" aria-hidden="true">${icon('up')}</span><span class="dt"><b><span class="pc">Drop</span><span class="ph">Add</span> photos, videos or complete folders</b><small>Going into ${target ? `<b>${nice(target)}</b>` : 'the main gallery'}. Folder names are kept.</small>
+            <span class="btnrow"><span class="btn pri">Choose files</span><label class="btn">Choose a folder<input type="file" id="dirs" webkitdirectory multiple hidden></label></span></span></label>
+            <label class="switch small-switch"><input type="checkbox" id="skipDup" ${localStorage.getItem('sg_skip_dup') === '0' ? '' : 'checked'}> Skip files that are already here</label>`
+            : '<div class="flash warn">Your plan is not active. <a href="#/plan">Choose a plan</a> to upload.</div>'}
         </section>
-        <section class="panel"><h4>Share with client</h4>
-          <div class="linkrow"><input readonly value="${esc(j.share_url)}" id="shareUrl"><button class="btn sm" id="copy">Copy</button>
-            <a class="btn sm gold" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareMsg)}">WhatsApp</a></div>
-          ${g.submitted_at ? `<div class="selbox"><b>♥ ${n(selected.length)}</b><div><strong>Selection submitted${g.client_name ? ' by ' + esc(g.client_name) : ''}</strong><br>
-              <span class="muted">${SG.dateTime(g.submitted_at)}${g.client_note ? ' — “' + esc(g.client_note) + '”' : ''}</span></div></div>`
-            : `<div class="selbox ${selected.length ? '' : 'idle'}"><b>♥ ${n(selected.length)}</b><div><strong>${selected.length ? 'Photos selected' : 'No selection yet'}</strong><br>
-              <span class="muted">Client opens the link, taps ♥ on photos for print and presses Submit.</span></div></div>`}
-          <div class="btnrow" style="margin-top:12px">${g.submitted_at ? '<button class="btn sm" id="unlock">Allow client to edit again</button>' : ''}<button class="btn sm" id="qr">QR code</button><button class="btn sm" id="newlink">New link</button></div>
-          <div class="dl-row"><label class="switch"><input type="checkbox" id="allowDl" ${g.allow_download ? 'checked' : ''}> Client can download photos</label>
-            <span class="muted">${g.allow_download ? 'Client can view and download from the link.' : 'Client can only view and select.'}</span></div>
-          <div class="dl-row"><label class="switch"><input type="checkbox" id="showVid" ${g.show_videos ? 'checked' : ''}> Show videos to client</label>
-            <span class="muted">${g.show_videos ? 'Client sees photos and videos.' : 'Client sees photos only (videos hidden).'}</span></div>
-          <div class="dl-row"><label class="switch"><input type="checkbox" id="allowFace" ${g.face_search ? 'checked' : ''}> 🤳 Find my photos (by face)</label>
-            <span class="muted" id="faceInfo">${g.face_search ? faceLine(j.faces) : 'Off — client cannot search by selfie.'}</span></div>
+        <section class="dk sh"><h2>Client link</h2>
+          <div class="lnk"><input readonly value="${esc(j.share_url)}" id="shareUrl" aria-label="Client link"><button class="btn rnd" id="copy" aria-label="Copy link" title="Copy link">${icon('copy')}</button></div>
+          <div class="btnrow"><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(shareMsg)}">${icon('chat')}Send on WhatsApp</a><button class="btn" id="linkSet">${icon('tune')}Settings</button></div>
+          <p class="dn">${on.length ? 'Client can use: ' + on.join(', ') : 'Client can view and select only'}</p>
+        </section>
+        <section class="dk se ${selected.length ? 'has' : ''}"><h2>${g.submitted_at ? 'Selection received' : 'Album selection'}</h2>
+          <p class="big">${n(selected.length)}</p>
+          <p class="dn">${g.submitted_at ? `${g.client_name ? 'From ' + esc(g.client_name) + ', ' : ''}${SG.date(g.submitted_at)}${g.client_note ? `<br>“${esc(g.client_note)}”` : ''}` : selected.length ? 'photos selected so far' : 'The couple taps hearts on the link. You see the count here.'}</p>
+          ${selected.length ? `<div class="btnrow"><button class="btn pri" id="dlSel">${icon('down')}Download</button><button class="btn rnd" id="moreS" aria-label="More for the selection" aria-haspopup="menu">${icon('more')}</button></div>` : ''}
         </section>
       </div>
-      <section class="panel" style="margin-bottom:22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-        <span style="font-size:30px">❤️</span><div><b style="font-size:16px">Selected</b> <span class="chip sel">♥ ${n(selected.length)}</span><br>
-        <span class="muted">Photos marked for print (by your client or by you). Download them all into one folder named “${esc(g.title)} - Selected”.</span></div>
-        <div class="sp"></div><a class="btn sm" href="#" data-f="selected" id="openSel">Open</a>
-        <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ Names list (.txt)</a>
-        <button class="btn sm gold" id="dlSel" ${selected.length ? '' : 'disabled'}>⬇ Download all selected</button>
-      </section>
-      <div id="folders">${SG.folderBar({ media, names: folders.map((f) => f.name), cur: galleryFolder, all: ALL, allLabel: 'All files', mainLabel: 'Main (no folder)', thumb: (m) => (ready(m) ? `api.php?r=thumb&id=${m.id}` : ''),
-        add: '<button class="fcard add" id="newFolder"><b>＋ New folder</b></button>' })}
-        ${galleryFolder ? `<div class="btnrow fact"><button class="btn sm" id="renFolder">Rename folder</button>${folders.some((f) => f.name === galleryFolder) ? '<button class="btn sm danger-outline" id="delFolder">Delete folder</button>' : ''}</div>` : ''}
-      </div>
-      ${folders.length && !pickMode ? '<p class="muted small" style="margin:0 0 12px">Tip: drag photos onto a folder above to move them, or use “☑ Select” to move many at once.</p>' : ''}
-      <div class="tabs">${tab('all', 'All', inScope.length)}${tab('photos', 'Photos', photos)}${tab('videos', 'Videos', videos)}${tab('selected', '♥ Selected', scopeSel.length)}
-        <div class="sp"></div>${inScope.length ? `<button class="btn sm ${pickMode ? 'pri' : ''}" id="pickBtn">${pickMode ? 'Done' : '☑ Select'}</button>` : ''}</div>
-      ${pickMode ? `<div class="pickbar"><b>${n(picked.size)} chosen</b><button class="btn sm" id="pickAll">Choose all shown</button><button class="btn sm" id="pickNone">Clear</button><span class="sp"></span>
-        <button class="btn sm" id="pickDl" ${picked.size ? '' : 'disabled'}>⬇ Download</button><button class="btn sm gold" id="pickMove" ${picked.size ? '' : 'disabled'}>📁 Move to folder…</button><button class="btn sm danger-outline" id="pickDel" ${picked.size ? '' : 'disabled'}>Delete</button></div>` : ''}
+      <div id="folders">${SG.folderBar({ media, names: folders.map((f) => f.name), cur: galleryFolder, all: ALL, allLabel: 'All files', mainLabel: 'Without folder', thumb: (m) => (ready(m) ? `api.php?r=thumb&id=${m.id}` : ''),
+        add: `<button class="fcard add" id="newFolder">${icon('plus')}<b>New folder</b></button>` })}</div>
+      <div class="tabs" ${media.length || folders.length ? '' : 'hidden'}><h2>${galleryFolder ? nice(galleryFolder) : galleryFolder === '' ? 'Without folder' : 'All files'}${galleryFolder ? `<button class="btn rnd sm" id="moreF" aria-label="Folder options" aria-haspopup="menu">${icon('more')}</button>` : ''}</h2><div class="sp"></div>
+        ${inScope.length ? `<nav class="pills" aria-label="Show">${tab('all', 'All', inScope.length)}${photos && videos ? tab('photos', 'Photos', photos) + tab('videos', 'Videos', videos) : ''}${tab('selected', 'Selected', scopeSel.length)}</nav><button class="btn ${pickMode ? 'pri' : ''}" id="pickBtn">${pickMode ? 'Done' : 'Choose many'}</button>` : ''}</div>
+      ${pickMode ? `<div class="pickbar"><b>${n(picked.size)} chosen</b><button class="btn sm" id="pickAll">All shown</button>${picked.size ? '<button class="btn sm" id="pickNone">Clear</button>' : ''}<span class="sp"></span>
+        <button class="btn sm" id="pickDl" ${picked.size ? '' : 'disabled'}>${icon('down')}Download</button><button class="btn sm gold" id="pickMove" ${picked.size ? '' : 'disabled'}>${icon('folder')}Move</button><button class="btn sm danger" id="pickDel" ${picked.size ? '' : 'disabled'}>${icon('trash')}Delete</button></div>` : ''}
       ${shown.length ? `<div class="grid" id="grid">${shown.map(tileHtml).join('')}</div>`
-        : `<div class="empty">${galleryFilter === 'selected' ? 'No photos selected yet.' : galleryFolder !== null ? 'This folder is empty. Upload files here, or drag photos onto the folder.' : 'Nothing here yet. Upload photos above.'}</div>`}
+        : `<div class="empty">${galleryFilter === 'selected' ? 'No photos selected yet.' : galleryFolder !== null ? 'This folder is empty. Drop files above to fill it.' : 'Your photos will appear here.'}</div>`}
     </main>`;
     bindNav();
 
@@ -299,25 +295,40 @@
       e.preventDefault(); galleryFolder = a.dataset.folder === ALL ? null : a.dataset.folder; galleryFilter = 'all'; rerender();
     }));
     $('copy').onclick = () => SG.copy(j.share_url);
-    $('qr').onclick = () => SG.qr(j.share_url, g.title, state.user.studio.name || state.user.name).catch((e) => toast(e.message, true));
+    const showQr = () => SG.qr(j.share_url, g.title, state.user.studio.name || state.user.name).catch((e) => toast(e.message, true));
     $('play') && ($('play').onclick = () => SG.slideshow(openable.map(dl), g.title));
-    $('dlAll').onclick = () => SG.downloadMany(inScope.filter(ready).map(dl), galleryFolder ? g.title + ' - ' + galleryFolder.replace(/ \/ /g, ' - ') : g.title);
-    $('dlSel').onclick = () => SG.downloadMany(selected.map(dl), g.title + ' - Selected');
-    $('rename').onclick = () => modal(`<form><h3>Rename gallery</h3><input name="title" required maxlength="60" value="${esc(g.title)}">
+    if ($('dlAll')) $('dlAll').onclick = () => SG.downloadMany(inScope.filter(ready).map(dl), galleryFolder ? g.title + ' - ' + galleryFolder.replace(/ \/ /g, ' - ') : g.title);
+    if ($('dlSel')) $('dlSel').onclick = () => SG.downloadMany(selected.map(dl), g.title + ' - Selected');
+    const rename = () => modal(`<form><h3>Rename gallery</h3><input name="title" required maxlength="60" value="${esc(g.title)}">
       <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Save</button></div></form>`, (d) => {
       d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await api('gallery_rename', { id, title: d.querySelector('input').value }); d.close(); rerender(); } catch (err) { toast(err.message, true); } });
     });
-    $('delG').onclick = async () => {
+    const delG = async () => {
       if (!confirm(`Delete “${g.title}”? All its photos and videos will also be deleted from cloud storage. This cannot be undone.`)) return;
       try { await api('gallery_delete', { id }); toast('Gallery deleted'); go('#/dashboard'); } catch (err) { toast(err.message, true); }
     };
-    $('unlock') && ($('unlock').onclick = async () => { await api('gallery_unlock', { id }); toast('Client can change the selection again'); rerender(); });
-    $('newlink').onclick = async () => { if (!confirm('Old link will stop working. Continue?')) return; await api('gallery_newlink', { id }); toast('New link created'); rerender(); };
-    $('showVid').onchange = async (e) => { await api('gallery_video_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client link now shows photos and videos' : 'Client link now shows photos only'); rerender(); };
-    $('allowFace').onchange = async (e) => { await api('gallery_face_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Clients can find their photos with a selfie' : 'Find my photos turned off'); rerender(); };
+    const unlock = async () => { await api('gallery_unlock', { id }); toast('Client can change the selection again'); rerender(); };
+    $('moreG').onclick = () => menu($('moreG'), [['edit', 'Rename gallery', rename], ['link', 'Open client page', () => window.open(j.share_url, '_blank', 'noopener')], ['qr', 'QR code', showQr], ['trash', 'Delete gallery', delG, 'red']]);
+    if ($('moreS')) $('moreS').onclick = () => menu($('moreS'), [['heart', 'Show selected photos', () => { galleryFolder = null; galleryFilter = 'selected'; rerender(); }], ['list', 'File names (.txt)', `api.php?r=selected_txt&id=${g.id}`], ...(g.submitted_at ? [['lock', 'Let the client edit again', unlock]] : [])]);
+    const newLink = async () => { if (!confirm('The old link will stop working. Continue?')) return false; await api('gallery_newlink', { id }); toast('New link created'); rerender(); return true; };
+    // Everything about the client link in one window
+    $('linkSet').onclick = () => modal(`<h3>Client link</h3><div class="sets">
+        <label class="switch"><span><b>Download</b><small>The client can save photos and videos</small></span><input type="checkbox" data-set="download" ${g.allow_download ? 'checked' : ''}></label>
+        <label class="switch"><span><b>Videos</b><small>Show videos on the link</small></span><input type="checkbox" data-set="video" ${g.show_videos ? 'checked' : ''}></label>
+        <label class="switch"><span><b>Selfie search</b><small>${g.face_search ? faceLine(j.faces) : 'Guests find their own photos with a selfie'}</small></span><input type="checkbox" data-set="face" ${g.face_search ? 'checked' : ''}></label></div>
+      <div class="btnrow" style="margin-top:20px"><button type="button" class="btn" data-qr>${icon('qr')}QR code</button><button type="button" class="btn" data-new>${icon('link')}Make a new link</button></div>
+      <div class="row-end"><button class="btn pri" data-close>Done</button></div>`, (d) => {
+      const say = { download: ['Client can download now', 'Client download turned off'], video: ['Client link now shows videos', 'Videos are hidden from the client'], face: ['Clients can find their photos with a selfie', 'Selfie search turned off'] };
+      d.querySelectorAll('[data-set]').forEach((c) => (c.onchange = async () => {
+        const k = c.dataset.set; c.disabled = true;
+        try { await api(`gallery_${k}_toggle`, { id, allow: c.checked ? 1 : 0 }); toast(say[k][c.checked ? 0 : 1]); rerender(); } catch (err) { c.checked = !c.checked; toast(err.message, true); }
+        c.disabled = false;
+      }));
+      d.querySelector('[data-qr]').onclick = () => { d.close(); showQr(); };
+      d.querySelector('[data-new]').onclick = async () => { try { if (await newLink()) d.close(); } catch (err) { toast(err.message, true); } };
+    });
     FACE.on[id] = g.face_search;
     if (g.face_search && j.faces.todo > 0 && !sending && !UP.files.some((x) => !x.finished)) faceScanGallery(id);
-    $('allowDl').onchange = async (e) => { await api('gallery_download_toggle', { id, allow: e.target.checked ? 1 : 0 }); toast(e.target.checked ? 'Client can download now' : 'Client download turned off'); rerender(); };
 
     // ---- folders
     const askName = (title, value, cb) => modal(`<form><h3>${title}</h3><input name="name" required maxlength="80" value="${esc(value)}" placeholder="e.g. Haldi, Mehndi, Wedding, Reception">
@@ -325,19 +336,20 @@
       const inp = d.querySelector('input'); inp.select();
       d.querySelector('form').addEventListener('submit', async (e) => { e.preventDefault(); try { await cb(inp.value.trim()); d.close(); } catch (err) { toast(err.message, true); } });
     });
-    $('newFolder').onclick = () => askName('New folder', '', async (name) => { const r = await api('folder_create', { gallery: id, name }); galleryFolder = r.name; galleryFilter = 'all'; toast('Folder created — upload or drag photos into it'); rerender(); });
-    $('renFolder') && ($('renFolder').onclick = () => askName('Rename folder', galleryFolder, async (to) => { const r = await api('folder_rename', { gallery: id, name: galleryFolder, to }); galleryFolder = r.name; rerender(); }));
-    $('delFolder') && ($('delFolder').onclick = async () => {
-      if (!confirm(`Delete folder “${galleryFolder}”? Its files are NOT deleted — they move back to the main gallery.${folders.some((f) => f.name.startsWith(galleryFolder + ' / ')) ? ' Folders inside it stay as they are.' : ''}`)) return;
+    $('newFolder').onclick = () => askName('New folder', '', async (name) => { const r = await api('folder_create', { gallery: id, name }); galleryFolder = r.name; galleryFilter = 'all'; toast('Folder created. Drop photos into it.'); rerender(); });
+    const renFolder = () => askName('Rename folder', galleryFolder, async (to) => { const r = await api('folder_rename', { gallery: id, name: galleryFolder, to }); galleryFolder = r.name; rerender(); });
+    const delFolder = async () => {
+      if (!confirm(`Delete folder “${galleryFolder}”? Its files are NOT deleted, they move back to the main gallery.${folders.some((f) => f.name.startsWith(galleryFolder + ' / ')) ? ' Folders inside it stay as they are.' : ''}`)) return;
       try { await api('folder_delete', { gallery: id, name: galleryFolder }); galleryFolder = null; toast('Folder removed, files kept'); rerender(); } catch (err) { toast(err.message, true); }
-    });
+    };
+    if ($('moreF')) $('moreF').onclick = () => menu($('moreF'), [['edit', 'Rename folder', renFolder], ...(folders.some((f) => f.name === galleryFolder) ? [['trash', 'Delete folder, keep files', delFolder, 'red']] : [])]);
     const moveTo = async (ids, folder) => {
-      try { await api('media_move', { gallery: id, ids, folder }); toast(`Moved ${ids.length} file${ids.length > 1 ? 's' : ''} to ${folder ? '“' + folder + '”' : 'Main'}`); picked.clear(); rerender(); }
+      try { await api('media_move', { gallery: id, ids, folder }); toast(`Moved ${ids.length} file${ids.length > 1 ? 's' : ''} ${folder ? 'to “' + folder + '”' : 'out of the folder'}`); picked.clear(); rerender(); }
       catch (err) { toast(err.message, true); }
     };
     const chooseFolder = (ids) => modal(`<form><h3>Move ${n(ids.length)} file${ids.length > 1 ? 's' : ''} to…</h3>
-      <div class="flist">${['', ...folders.map((f) => f.name)].map((f, i) => `<label class="fopt"><input type="radio" name="f" value="${esc(f)}" ${i === 0 && !folders.length ? 'checked' : ''}> ${f ? '📁 ' + esc(f) : '🏠 Main (no folder)'}</label>`).join('')}
-      <label class="fopt"><input type="radio" name="f" value="${ALL}"> ＋ New folder: <input name="nf" maxlength="80" placeholder="Folder name" style="margin:0;flex:1"></label></div>
+      <div class="flist">${['', ...folders.map((f) => f.name)].map((f, i) => `<label class="fopt"><input type="radio" name="f" value="${esc(f)}" ${i === 0 && !folders.length ? 'checked' : ''}> ${f ? nice(f) : 'Without folder'}</label>`).join('')}
+      <label class="fopt"><input type="radio" name="f" value="${ALL}"> New folder <input name="nf" maxlength="80" placeholder="Folder name" style="margin:0;flex:1"></label></div>
       <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Move</button></div></form>`, (d) => {
       const f = d.querySelector('form');
       f.nf.addEventListener('focus', () => { f.querySelector(`input[value="${ALL}"]`).checked = true; });
@@ -389,16 +401,19 @@
     if (grid) grid.addEventListener('click', async (e) => {
       const tile = e.target.closest('.tile');
       if (pickMode && tile) { const mid = Number(tile.dataset.id); picked.has(mid) ? picked.delete(mid) : picked.add(mid); return rerender(); }
-      const sel = e.target.closest('[data-sel]'), del = e.target.closest('[data-del]'), open = e.target.closest('[data-open]'), mv = e.target.closest('[data-move]'), cv = e.target.closest('[data-cover]');
+      const sel = e.target.closest('[data-sel]'), more = e.target.closest('[data-more]'), open = e.target.closest('[data-open]');
       if (sel) {
         try { await api('owner_toggle', { id: Number(sel.dataset.sel) }); rerender(); } catch (err) { toast(err.message, true); }
-      } else if (cv) {
-        try { await api('gallery_cover', { id, mid: Number(cv.dataset.cover) }); toast(state.user.studio.poster ? 'Cover photo set. Client links show your studio poster.' : 'Cover photo set'); rerender(); } catch (err) { toast(err.message, true); }
-      } else if (mv) {
-        chooseFolder([Number(mv.dataset.move)]);
-      } else if (del) {
-        if (!confirm('Delete this file from the website and cloud storage?')) return;
-        try { await api('media_delete', { id: Number(del.dataset.del) }); toast('Deleted'); rerender(); } catch (err) { toast(err.message, true); }
+      } else if (more) {
+        const mid = Number(more.dataset.more), m = media.find((x) => x.id === mid);
+        menu(more, [...(ready(m) ? [['down', 'Download', `api.php?r=download&id=${mid}`]] : []), ['folder', 'Move to folder', () => chooseFolder([mid])],
+          ...(m.is_video || !ready(m) ? [] : [[g.cover_media === mid ? 'check' : 'image', g.cover_media === mid ? 'This is the cover' : 'Use as cover', async () => {
+            try { await api('gallery_cover', { id, mid }); toast(state.user.studio.poster ? 'Cover photo set. Client links show your studio poster.' : 'Cover photo set'); rerender(); } catch (err) { toast(err.message, true); }
+          }]]),
+          ['trash', 'Delete', async () => {
+            if (!confirm('Delete this file from the website and cloud storage?')) return;
+            try { await api('media_delete', { id: mid }); toast('Deleted'); rerender(); } catch (err) { toast(err.message, true); }
+          }, 'red']]);
       } else if (open) {
         e.preventDefault();
         SG.lightbox(openable.map(dl), Number(open.dataset.open), {
@@ -424,7 +439,7 @@
   }
   function facePill() {
     if (!FACE.pill || !document.body.contains(FACE.pill)) { FACE.pill = document.createElement('div'); FACE.pill.className = 'facepill'; document.body.appendChild(FACE.pill); }
-    FACE.pill.textContent = FACE.done < FACE.total ? `🙂 Scanning faces for “Find my photos” · ${n(FACE.done)} / ${n(FACE.total)}` : `🙂 Face scan done · ${n(FACE.total)} photos`;
+    FACE.pill.textContent = FACE.done < FACE.total ? `Scanning faces for selfie search, ${n(FACE.done)} of ${n(FACE.total)}` : `Face scan done, ${n(FACE.total)} photos`;
     if (FACE.done >= FACE.total) setTimeout(() => { if (!FACE.running && FACE.pill) { FACE.pill.remove(); FACE.pill = null; } }, 4000);
   }
   function faceAdd(item) {
@@ -478,7 +493,7 @@
   function upPanel() {
     if (UP.panel && document.body.contains(UP.panel)) return UP.panel;
     const p = document.createElement('div'); p.id = 'upq';
-    p.innerHTML = `<div class="uph"><b id="upTitle">Uploading…</b><span class="sp"></span><span id="upSpeed" class="muted"></span><button id="upMin" title="Hide list">▾</button><button id="upClose" title="Close" hidden>✕</button></div>
+    p.innerHTML = `<div class="uph"><b id="upTitle">Uploading…</b><span class="sp"></span><span id="upSpeed" class="muted"></span><button id="upMin" title="Show or hide the list" aria-label="Show or hide the list">${icon('list')}</button><button id="upClose" title="Close" aria-label="Close" hidden>${icon('close')}</button></div>
       <div class="bar"><i id="upBar"></i></div><div class="upl" id="upList"></div>`;
     document.body.appendChild(p);
     p.querySelector('#upMin').onclick = () => p.classList.toggle('min');
@@ -488,7 +503,7 @@
   function upStatus() {
     const p = upPanel();
     const left = UP.files.filter((f) => !f.finished).length;
-    p.querySelector('#upTitle').textContent = left ? `Uploading · ${n(UP.files.length - left)} of ${n(UP.files.length)} done` : `✓ ${n(UP.done)} uploaded${UP.failed ? ` · ✗ ${n(UP.failed)} failed` : ''}`;
+    p.querySelector('#upTitle').textContent = left ? `${n(UP.done)} of ${n(UP.files.length)} uploaded` : `${n(UP.done)} uploaded${UP.failed ? `, ${n(UP.failed)} failed` : ''}`;
     p.querySelector('#upBar').style.width = (UP.total ? Math.round((UP.sent / UP.total) * 100) : 0) + '%';
     const now = Date.now(); UP.sentAt = UP.sentAt.filter((x) => now - x[0] < 5000);
     const win = UP.sentAt.reduce((s, x) => s + x[1], 0) / 5;
@@ -510,13 +525,13 @@
         items = items.filter((_, i) => !d.has(i));
       } catch (err) { toast('Could not check for repeated files: ' + err.message, true); }
     }
-    if (dups) toast(`↷ ${n(dups)} file${dups > 1 ? 's' : ''} already uploaded — skipped`);
+    if (dups) toast(`${count(dups, 'file')} already here, skipped`);
     if (!items.length) { if (skipped) toast(`${skipped} file(s) skipped — only photos and videos can be uploaded`, true); return; }
     const list = upPanel().querySelector('#upList');
     for (const { file, folder } of items) {
       const parts = Math.max(1, Math.ceil(file.size / chunkSize));
       const row = document.createElement('div'); row.className = 'pi';
-      row.innerHTML = `<span title="${esc((folder ? folder + ' / ' : '') + file.name)}">${folder ? '<small class="muted">📁 ' + esc(folder) + ' / </small>' : ''}${esc(file.name)}</span><div class="bar"><i></i></div><span class="st">Waiting</span>`;
+      row.innerHTML = `<span title="${esc((folder ? folder + ' / ' : '') + file.name)}">${folder ? '<small class="muted">' + esc(folder) + ' / </small>' : ''}${esc(file.name)}</span><div class="bar"><i></i></div><span class="st">Waiting</span>`;
       list.appendChild(row);
       UP.files.push({ file, folder, galleryId, chunkSize, parts, next: 0, inflight: 0, got: 0, loaded: new Array(parts).fill(0), finished: false, row,
         uploadId: [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('') });
@@ -601,9 +616,9 @@
     f.finished = true;
     const st = f.row.querySelector('.st'), bar = f.row.querySelector('i');
     bar.style.width = '100%';
-    if (ok) { UP.done++; bar.className = 'ok'; st.textContent = '✓ Done'; st.className = 'st ok'; f.row.classList.add('done'); }
+    if (ok) { UP.done++; bar.className = 'ok'; st.textContent = 'Done'; st.className = 'st ok'; f.row.classList.add('done'); }
     else {
-      UP.failed++; f.failedOut = true; f.next = f.parts; bar.className = 'bad'; st.textContent = '✗ Failed'; st.className = 'st bad'; f.row.title = msg;
+      UP.failed++; f.failedOut = true; f.next = f.parts; bar.className = 'bad'; st.textContent = 'Failed'; st.className = 'st bad'; f.row.title = msg;
       toast(f.file.name + ': ' + msg, true);
     }
     UP.sent += f.file.size - f.loaded.reduce((a, b) => a + b, 0); f.loaded.fill(0); f.loaded[0] = f.file.size;
@@ -651,12 +666,13 @@
     const j = await api('dashboard');
     state.user = j.user;
     const rows = j.galleries;
-    $app.innerHTML = nav('s') + `<main class="wrap"><div class="top"><div><h1>Client Selections</h1><p class="sub">Which photos were selected for print, gallery by gallery.</p></div></div>
-      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Gallery</th><th>Selected</th><th>Status</th><th>Client</th><th></th></tr></thead><tbody>
-      ${rows.map((g) => `<tr><td><a href="#/g/${g.id}">${esc(g.title)}</a></td><td>♥ ${n(g.sel_count)} / ${n(g.media_count)}</td><td>${statusChip(g)}</td>
-        <td>${esc(g.client_name || '—')}${g.client_note ? `<div class="sub2">“${esc(g.client_note)}”</div>` : ''}</td>
-        <td class="r"><a class="btn sm" href="#/g/${g.id}" data-sel="${g.id}">Open</a> <a class="btn sm" href="api.php?r=selected_txt&id=${g.id}">⬇ List</a> <button class="btn sm gold" data-dlsel="${g.id}" ${+g.sel_count ? '' : 'disabled'}>⬇ Download selected</button></td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty">No galleries yet.</div>'}</main>`;
+    const got = rows.filter((g) => g.submitted_at).length;
+    rows.sort((a, b) => (+b.submitted_at || 0) - (+a.submitted_at || 0) || b.sel_count - a.sel_count);
+    $app.innerHTML = nav('s') + band({ title: 'Album selections', sub: got ? `${count(got, 'selection')} received. Download only the chosen photos.` : 'When a couple submits their hearts, the list comes here.' }) + `<main class="wrap">${expiryBanner()}
+      ${rows.length ? `<div class="rows">${rows.map((g) => `<article class="row"><a class="rpic" href="#/g/${g.id}" data-sel="${g.id}" tabindex="-1" aria-hidden="true">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&id=${g.cover_id}" alt="">` : icon('image')}</a>
+        <div class="rt"><h2><a href="#/g/${g.id}" data-sel="${g.id}">${esc(g.title)}</a></h2><p>${g.submitted_at ? `${g.client_name ? 'From ' + esc(g.client_name) + ', ' : ''}${SG.date(g.submitted_at)}` : +g.sel_count ? 'Still choosing' : 'Waiting for the client'}${g.client_note ? `<br>“${esc(g.client_note)}”` : ''}</p></div>
+        <p class="rn"><b>${n(g.sel_count)}</b> of ${n(g.media_count)}</p>
+        <div class="btnrow">${+g.sel_count ? `<button class="btn ${g.submitted_at ? 'pri' : ''}" data-dlsel="${g.id}">${icon('down')}Download</button><a class="btn" href="api.php?r=selected_txt&id=${g.id}">${icon('list')}File names</a>` : `<a class="btn" href="#/g/${g.id}">Open gallery</a>`}</div></article>`).join('')}</div>` : '<div class="empty">No galleries yet. <a href="#/dashboard">Make the first one</a>.</div>'}</main>`;
     bindNav();
     document.querySelectorAll('[data-sel]').forEach((a) => a.addEventListener('click', () => { galleryFilter = 'selected'; }));
     document.querySelectorAll('[data-dlsel]').forEach((b) => b.addEventListener('click', async () => {
@@ -672,13 +688,12 @@
   async function renderEnquiries() {
     const list = (await api('enquiries')).enquiries;
     state.user.new_enquiries = 0;
-    $app.innerHTML = nav('e') + `<main class="wrap"><div class="top"><div><h1>Enquiries</h1><p class="sub">People who saw your gallery or website and want to book you.</p></div></div>
-      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Function</th><th>Message</th><th>Seen in</th><th></th></tr></thead><tbody>
-      ${list.map((q) => `<tr><td><b>${esc(q.name)}</b>${+q.seen ? '' : ' <span class="chip sel">New</span>'}<div class="sub2">${esc(q.phone)}</div></td>
-        <td>${esc(q.event || '—')}${q.event_date ? `<div class="sub2">${SG.date(Date.parse(q.event_date) / 1000)}</div>` : ''}</td><td>${esc(q.message || '—')}</td>
-        <td>${esc(q.gallery_title)}<div class="sub2">${SG.dateTime(+q.created_at)}</div></td>
-        <td class="r"><a class="btn sm gold" target="_blank" rel="noopener" href="${esc(SG.waLink(q.phone, `Hello ${q.name}, thank you for your enquiry.`))}">WhatsApp</a> <a class="btn sm" href="tel:${esc(q.phone)}">Call</a> <button class="btn sm danger-outline" data-x="${q.id}">Delete</button></td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="empty">No enquiries yet. ${state.user.studio.enquiry_on ? 'Your galleries show a “Book this studio” button at the bottom.' : 'The enquiry button is off. Turn it on in <a href="#/account">Account</a>.'}</div>`}</main>`;
+    const fresh = list.filter((q) => !+q.seen).length;
+    $app.innerHTML = nav('e') + band({ title: 'Enquiries', sub: fresh ? `${n(fresh)} new. People who saw your work and want to book you.` : 'People who saw your gallery or website and want to book you.' }) + `<main class="wrap">${expiryBanner()}
+      ${list.length ? `<div class="rows">${list.map((q) => `<article class="row enq"><div class="rd">${q.event_date ? `<b>${new Date(q.event_date).getDate()}</b>${new Date(q.event_date).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}` : '<b>?</b>No date'}</div>
+        <div class="rt"><h2>${esc(q.name)}${+q.seen ? '' : ' <span class="chip sel">New</span>'}</h2><p><b>${esc(q.event || 'Function not given')}</b>${q.message ? '. ' + esc(q.message) : ''}</p><p class="small">${esc(q.phone)} · saw ${esc(q.gallery_title)} · ${SG.date(+q.created_at)}</p></div>
+        <div class="btnrow"><a class="btn wa" target="_blank" rel="noopener" href="${esc(SG.waLink(q.phone, `Hello ${q.name}, thank you for your enquiry.`))}">${icon('chat')}WhatsApp</a><a class="btn" href="tel:${esc(q.phone)}">${icon('phone')}Call</a><button class="btn rnd" data-x="${q.id}" aria-label="Delete enquiry" title="Delete">${icon('trash')}</button></div></article>`).join('')}</div>`
+        : `<div class="empty">No enquiries yet. ${state.user.studio.enquiry_on ? 'Your galleries show a “Book this studio” button at the bottom.' : 'The enquiry button is off. Turn it on in <a href="#/account">My profile</a>.'}</div>`}</main>`;
     bindNav();
     document.querySelectorAll('[data-x]').forEach((b) => (b.onclick = async () => { if (!confirm('Delete this enquiry?')) return; try { await api('enquiry_delete', { id: Number(b.dataset.x) }); renderEnquiries(); } catch (err) { toast(err.message, true); } }));
   }
@@ -693,33 +708,26 @@
     const per = (d) => d === 30 ? 'month' : (d === 365 || d === 366) ? 'year' : d + ' days';
     const monthly = pl.plans.find((p) => p.days === 30);
     const save = (p) => (monthly && p.days >= 360) ? Math.max(0, Math.round(monthly.price_paise * 12 * p.days / 365) - p.price_paise) : 0;
-    const stChip = (p) => p.status === 'paid' ? '<span class="chip ok">Paid ✓</span>' : p.status === 'pending' ? '<span class="chip wait">Waiting for approval</span>'
+    const stChip = (p) => p.status === 'paid' ? '<span class="chip ok">Paid</span>' : p.status === 'pending' ? '<span class="chip wait">Waiting for approval</span>'
       : `<span class="chip sel" title="${esc(p.reject_reason || '')}">Rejected${p.reject_reason ? ': ' + esc(p.reject_reason) : ''}</span>`;
-    $app.innerHTML = nav('p') + `<main class="wrap">
-      <h1>Your plan</h1>
-      <div class="planbar ${u.plan_active ? '' : 'expired'}" style="margin-top:16px">
-        ${u.role === 'admin' ? '<b>You are the admin — no plan needed.</b>'
-          : u.plan_active && planDaysLeft() <= 7 ? `<b>⚠️ ${u.trial ? 'Free trial' : esc(u.plan_name || 'Plan')} ends on ${SG.date(u.plan_expires_at)}</b><span>Choose a plan below. New days are added to what is left. ${keepLine()}</span>`
-          : u.plan_active ? `<b>✓ ${u.trial ? 'Free trial' : esc(u.plan_name || 'Plan')} active</b><span class="muted">till ${SG.date(u.plan_expires_at)}. ${u.trial ? 'Choose a plan any time, the new days are added after the trial.' : 'Paying again adds more days.'}</span>`
-          : u.plan_expires_at ? `<b>⛔ ${u.trial ? 'Free trial' : 'Plan'} ended on ${SG.date(u.plan_expires_at)}</b><span>Uploads and client links are paused. ${keepLine() || 'Choose a plan below.'}</span>`
-          : `<b>No active plan</b><span class="muted">Choose a plan below to upload.</span>`}
-      </div>
-      ${pending.length ? `<div class="flash ok" style="margin-top:14px">⏳ Your <b>${esc(pending[0].plan_name)}</b> request${pending[0].utr ? ` (UTR <b>${esc(pending[0].utr)}</b>)` : ''} is <b>waiting for admin approval</b>. Your plan will start as soon as it is approved.</div>` : ''}
-      ${manual && !info.upi_id && !info.has_qr ? '<div class="flash warn">Payment details are not set up yet. Please contact the admin to activate your plan.</div>' : ''}
-      <div class="plans">${pl.plans.map((p, i) => `<div class="plan ${i === 0 ? 'best' : ''}">
-          <h3>${esc(p.name)}</h3>
-          ${p.mrp_paise ? `<div class="offer"><s>${SG.rupees(p.mrp_paise)}</s><span class="chip ok">${Math.round((1 - p.price_paise / p.mrp_paise) * 100)}% OFF</span>${p.offer_label ? `<span class="chip wait">${esc(p.offer_label)}</span>` : ''}</div>`
-            : p.offer_label ? `<div class="offer"><span class="chip wait">${esc(p.offer_label)}</span></div>` : ''}
-          <div class="price">${SG.rupees(p.price_paise)} <small>/ ${per(p.days)}</small></div>
-          ${!p.mrp_paise && save(p) ? `<div class="chip ok" style="margin:-4px 0 10px">Save ${SG.rupees(save(p))} vs monthly</div>` : ''}
-          <ul><li>${esc(p.storage)} storage</li><li>Unlimited photos &amp; videos</li><li>Client selection &amp; download link</li><li>Download originals any time</li>
-            ${p.description ? `<li>${esc(p.description)}</li>` : ''}</ul>
-          <button class="btn ${i === 0 ? 'gold' : 'pri'}" data-buy="${p.id}" ${manual ? (info.upi_id || info.has_qr ? '' : 'disabled') : (state.site.payments_ready ? '' : 'disabled')}>${manual ? 'Select plan' : (u.plan_active ? 'Renew / add days' : 'Buy now')} — ${SG.rupees(p.price_paise)}</button>
-        </div>`).join('')}</div>
-      ${pays.payments.length ? `<h3 style="margin:30px 0 12px">Payment history</h3><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>
+    const what = u.trial ? 'free trial' : esc(u.plan_name || 'plan');
+    const line = u.role === 'admin' ? 'You are the admin, no plan needed.' : u.plan_active ? `Your ${what} is active till <b>${SG.date(u.plan_expires_at)}</b>. New days are added to what is left.`
+      : u.plan_expires_at ? `Your ${what} ended on <b>${SG.date(u.plan_expires_at)}</b>. Uploads and client links are paused.` : 'Choose a plan to start uploading.';
+    const canPay = manual ? info.upi_id || info.has_qr : state.site.payments_ready;
+    $app.innerHTML = nav('p') + band({ title: 'Your plan', sub: line }) + `<main class="wrap">
+      ${u.role !== 'admin' && planDaysLeft() !== null && planDaysLeft() <= 7 && keepLine() ? `<div class="flash warn"><span>${keepLine()}</span></div>` : ''}
+      ${pending.length ? `<div class="flash ok">Your <b>${esc(pending[0].plan_name)}</b> request${pending[0].utr ? ` (UTR <b>${esc(pending[0].utr)}</b>)` : ''} is <b>waiting for approval</b>. The plan starts as soon as it is approved.</div>` : ''}
+      ${canPay ? '' : '<div class="flash warn">Payment details are not set up yet. Please contact the admin to activate your plan.</div>'}
+      <div class="plans">${pl.plans.map((p) => { const yr = p.days >= 360; return `<div class="plan ${yr ? 'best' : ''}">
+          <h2>${esc(p.name)}${yr && save(p) ? '<span class="chip">Best price</span>' : ''}</h2>
+          ${p.mrp_paise || p.offer_label ? `<p class="offer">${p.mrp_paise ? `<s>${SG.rupees(p.mrp_paise)}</s> <b>${Math.round((1 - p.price_paise / p.mrp_paise) * 100)}% off</b>` : ''}${p.offer_label ? ` ${esc(p.offer_label)}` : ''}</p>` : ''}
+          <div class="price">${SG.rupees(p.price_paise)}</div><p>for ${per(p.days) === 'month' ? '30 days' : per(p.days) === 'year' ? '1 year' : per(p.days)}${save(p) ? `. ${SG.rupees(save(p))} less than paying monthly` : ''}</p>
+          <ul>${[`${esc(p.storage)} storage`, 'Unlimited photos and videos', 'Album selection and client links', 'Original downloads', ...(p.description ? [esc(p.description)] : [])].map((x) => `<li>${icon('check')}${x}</li>`).join('')}</ul>
+          <button class="btn big ${yr ? 'gold' : 'pri'}" data-buy="${p.id}" ${canPay ? '' : 'disabled'}>${u.plan_active && !u.trial ? 'Add' : 'Choose'} ${per(p.days) === 'month' ? 'monthly' : per(p.days) === 'year' ? 'yearly' : esc(p.name)}</button>
+        </div>`; }).join('')}</div>
+      ${pays.payments.length ? `<h2 class="hh">Payment history</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Status</th><th>Reference</th></tr></thead><tbody>
         ${pays.payments.map((p) => `<tr><td>${SG.dateTime(p.paid_at || p.created_at)}</td><td>${esc(p.plan_name)}</td><td>${SG.rupees(p.amount_paise)}</td><td>${stChip(p)}</td><td class="sub2">${esc(p.utr ? 'UTR ' + p.utr : (p.payment_id || (p.source === 'upi' ? 'UPI' : p.source)))}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
-      
     </main>`;
     bindNav();
     document.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
@@ -732,7 +740,7 @@
   function payManual(plan, info) {
     const amt = (plan.price_paise / 100).toFixed(2);
     const upiLink = info.upi_id ? `upi://pay?pa=${encodeURIComponent(info.upi_id)}&pn=${encodeURIComponent(info.upi_name)}&am=${amt}&cu=INR&tn=${encodeURIComponent(plan.name + ' - ' + state.user.email)}` : '';
-    modal(`<form><h3>Pay ${SG.rupees(plan.price_paise)} — ${esc(plan.name)}</h3>
+    modal(`<form><h3>Pay ${SG.rupees(plan.price_paise)}</h3><p class="sub">${esc(plan.name)}</p>
       <div class="upibox">
         ${info.has_qr ? `<img src="api.php?r=upi_qr&v=${Date.now()}" alt="UPI QR" class="upiqr">` : ''}
         <div><p><b>1.</b> Scan the QR with any UPI app (PhonePe, Google Pay, Paytm…)${info.upi_id ? ' or pay to this UPI ID' : ''}.</p>
@@ -740,17 +748,17 @@
           <a class="btn sm gold mobile-only" href="${esc(upiLink)}">Open UPI app</a>` : ''}
           <p style="margin-top:8px">Amount: <b>${SG.rupees(plan.price_paise)}</b> · Name: <b>${esc(info.upi_name)}</b></p></div>
       </div>
-      <p style="margin-top:14px"><b>2.</b> After paying, press <b>OK</b>. The admin checks the payment and starts your plan.</p>
-      <label>UPI transaction ID / UTR number <span class="muted">(optional — helps fast approval)</span></label><input name="utr" maxlength="40" placeholder="e.g. 412345678901" inputmode="text" autocomplete="off">
+      <p style="margin-top:14px"><b>2.</b> After paying, press the button below. The admin checks the payment and starts your plan.</p>
+      <label>UPI transaction ID / UTR number <span class="muted">(optional, makes approval faster)</span></label><input name="utr" maxlength="40" placeholder="e.g. 412345678901" inputmode="text" autocomplete="off">
       <label>Payment screenshot <span class="muted">(optional)</span></label><input name="proof" type="file" accept="image/*">
-      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn gold">OK — I have paid, send for approval</button></div></form>`, (d) => {
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn gold">I have paid, send for approval</button></div></form>`, (d) => {
       const f = d.querySelector('form');
       const cp = d.querySelector('#cpUpi'); if (cp) cp.onclick = () => SG.copy(info.upi_id);
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
         const fd = new FormData(); fd.append('plan_id', plan.id); fd.append('utr', f.utr.value);
         if (f.proof.files[0]) fd.append('proof', f.proof.files[0]);
-        try { const r = await SG.busy(f.querySelector('.gold:last-child'), () => api('pay_manual_submit', fd)); d.close(); toast(r.message); renderPlan(); }
+        try { const r = await SG.busy(f.querySelector('.row-end .gold'), () => api('pay_manual_submit', fd)); d.close(); toast(r.message); renderPlan(); }
         catch (err) { toast(err.message, true); }
       });
     });
@@ -770,9 +778,9 @@
       const o = await SG.busy(btn, async () => { await loadRazorpay(); return api('pay_create', { plan_id: planId }); });
       const rzp = new window.Razorpay({
         key: o.key_id, order_id: o.order_id, amount: o.amount, currency: o.currency, name: o.name, description: o.description, prefill: o.prefill,
-        theme: { color: '#b8873b' },
+        theme: { color: '#5a0f2c' },
         handler: async (resp) => {
-          try { await api('pay_verify', resp); await loadMe(); toast('Payment successful ✓ Your plan is active.'); renderPlan(); }
+          try { await api('pay_verify', resp); await loadMe(); toast('Payment successful. Your plan is active.'); renderPlan(); }
           catch (err) { toast(err.message, true); }
         },
       });
@@ -786,8 +794,8 @@
     await loadMe();
     const u = state.user;
     const st = u.studio;
-    $app.innerHTML = nav('a') + `<main class="wrap narrow"><h1>My profile</h1><p class="sub">Change your name, studio name and number here. All your client links update at once.</p>
-      <form id="sf"><section class="panel"><h4>Your details</h4>
+    $app.innerHTML = nav('a') + band({ title: 'My profile', sub: 'Your name, studio and number. All client links update at once.' }) + `<main class="wrap prof">${expiryBanner()}
+      <form id="sf"><section class="panel pa"><h4>Your details</h4>
         <label for="pName">Your name</label><input id="pName" name="name" required maxlength="80" autocomplete="name" value="${esc(u.name)}">
         <label for="pStudio">Studio name</label><input id="pStudio" name="studio_name" maxlength="60" autocomplete="organization" value="${esc(st.name)}" placeholder="${esc(u.name)}">
         <label for="pPhone">Mobile number</label><input id="pPhone" name="phone" type="tel" maxlength="20" autocomplete="tel" value="${esc(u.phone)}" ${u.phone ? 'required' : ''}>
@@ -795,13 +803,13 @@
         <p class="hint">To change your login email, please contact the admin.</p>
         <label for="pLogo">Studio logo or photo (JPG, PNG or WEBP, up to 2 MB)</label><div class="logorow">${st.logo ? `<img src="api.php?r=studio_logo&v=${st.logo}" alt="Your logo">` : ''}<input id="pLogo" type="file" name="logo" accept="image/png,image/jpeg,image/webp"></div>
         ${st.logo ? '<label class="switch"><input type="checkbox" name="remove_logo" value="1"> Remove this logo</label>' : ''}</section>
-      <section class="panel"><h4>Your poster</h4>
+      <section class="panel pb"><h4>Your poster</h4>
         <p class="sub">Shown at the top of every client link. A wide poster looks best, for example 1920 × 700. The whole poster is shown, nothing is cut.</p>
         <div id="pposter"></div>
         <label for="pPoster">Choose poster (JPG, PNG or WEBP)</label><input id="pPoster" type="file" name="poster" accept="image/png,image/jpeg,image/webp">
         ${st.poster ? '<label class="switch"><input type="checkbox" name="remove_poster" value="1"> Remove this poster</label>' : ''}
         <div class="row-end"><button class="btn pri">Save poster</button></div></section>
-      <section class="panel"><h4>What clients see on your links</h4>
+      <section class="panel pc"><h4>What clients see on your links</h4>
         <div class="pcard" id="pcard" aria-live="polite"></div>
         <label class="switch"><input type="checkbox" name="show_email" value="1" ${st.show_email ? 'checked' : ''}> Show my email</label>
         <label class="switch"><input type="checkbox" name="show_phone" value="1" ${st.show_phone ? 'checked' : ''}> Show my number (with a WhatsApp button)</label>

@@ -1,6 +1,6 @@
 // Client page (share.html?t=TOKEN): view, select for print, download, submit.
 (() => {
-  const { api, esc, toast } = SG;
+  const { api, esc, toast, icon } = SG;
   const $app = document.getElementById('app');
   const token = new URLSearchParams(location.search).get('t') || '';
   let kind = 'all';                         // all / photo / video: stays on while folders are opened
@@ -38,26 +38,26 @@
     $app.innerHTML = `
       ${st.poster ? `<div class="cposter"><img src="${poster}" alt="" aria-hidden="true"><img src="${poster}" alt="${esc(g.owner)}"></div>` : ''}<div class="ccover ${st.poster ? 'under' : ''}">${st.poster ? '' : cover ? `<img src="${q(cover, 'thumb')}" alt=""><img src="${q(cover, 'view')}" alt="" onerror="this.remove()">` : ''}<div class="sh"></div>
         <div class="ctext"><div class="cby">${logo || avatar}<div><b>${esc(g.owner)}</b>${st.person ? `<span>${esc(st.person)}</span>` : ''}</div></div><h1>${esc(g.title)}</h1>
-        <p>${g.locked ? 'Thank you! Your selection has been sent to the studio.' : 'Tap ♥ on the photos you want for print. Your selection is saved automatically.'}${g.allow_download ? ' You can also download your photos.' : ''}</p></div></div>
+        <p>${g.locked ? 'Thank you! Your selection has been sent to the studio.' : 'Tap the heart on the photos you want in the album. Your selection is saved automatically.'}${g.allow_download ? ' You can also download your photos.' : ''}</p></div></div>
       <div class="cbar">
-        <div class="count"><b>♥ <span id="cnt">${sel.length}</span></b> selected <span class="muted">of ${media.length}</span></div>
+        <div class="count"><b>${icon('heart')}<span id="cnt">${sel.length}</span></b> <span class="hide-sm">selected</span> <span class="muted">of ${media.length}</span></div>
         <div class="seg small"><a href="#" class="${mine ? '' : 'on'}" data-f="all">All</a><a href="#" class="${mine ? 'on' : ''}" data-f="mine">Selected</a></div>
-        ${g.face_search ? `<button class="btn sm face-btn" id="findMe">🤳 Find my photos</button>` : ''}
+        ${g.face_search ? `<button class="btn sm face-btn" id="findMe">${icon('face')}Find my photos</button>` : ''}
         <div class="sp"></div>
-        ${shown.some((m) => !m.is_video) ? '<button class="btn sm" id="play">▶ <span class="hide-sm">Slideshow</span></button>' : ''}
-        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">⬇ Download ${{ all: folder !== null ? 'this folder' : 'all', photo: 'photos', video: 'videos' }[kind]}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>⬇ Download selected</button><button class="btn sm mobile-only" id="dlMenu">⬇ Download</button>` : ''}
-        ${g.locked ? '<span class="chip ok">✓ Submitted</span>' : '<button class="btn gold" id="submit">Submit<span class="hide-sm"> selection</span> →</button>'}
+        ${shown.some((m) => !m.is_video) ? `<button class="btn sm" id="play" aria-label="Slideshow">${icon('play')}<span class="hide-sm">Slideshow</span></button>` : ''}
+        ${g.allow_download ? `<button class="btn sm hide-sm" id="dlAll">${icon('down')}Download ${{ all: folder !== null ? 'this folder' : 'all', photo: 'photos', video: 'videos' }[kind]}</button><button class="btn sm hide-sm" id="dlSel" ${sel.length ? '' : 'disabled'}>${icon('heart')}Download selected</button><button class="btn sm mobile-only" id="dlMenu">${icon('down')}Download</button>` : ''}
+        ${g.locked ? `<span class="chip ok">${icon('check')}Submitted</span>` : '<button class="btn gold" id="submit">Submit<span class="hide-sm"> selection</span></button>'}
       </div>
-      ${g.face_search && !faceIds ? `<div class="face-cta"><button class="btn face-btn" data-findme>🤳 Find my photos with a selfie</button></div>` : ''}
-      ${faceIds ? `<div class="facebar"><span><b>🤳 Your photos</b> — ${faceIds.length ? `we found you in <b>${faceIds.length}</b> photo${faceIds.length > 1 ? 's' : ''}. Tap ♥ to select them for print.` : 'no matching photos found. Try a clearer selfie with good light.'}</span>
-        <span class="sp"></span><button class="btn sm" id="findAgain">Try another selfie</button><button class="btn sm" id="faceClear">Show all photos ✕</button></div>` : ''}
+      ${g.face_search && !faceIds ? `<div class="face-cta"><button class="btn face-btn" data-findme>${icon('face')}Find my photos with a selfie</button></div>` : ''}
+      ${faceIds ? `<div class="facebar"><span><b>Your photos</b>: ${faceIds.length ? `we found you in <b>${faceIds.length}</b> photo${faceIds.length > 1 ? 's' : ''}. Tap the heart to select them for the album.` : 'no matching photos found. Try a clearer selfie with good light.'}</span>
+        <span class="sp"></span><button class="btn sm" id="findAgain">Try another selfie</button><button class="btn sm" id="faceClear">Show all photos</button></div>` : ''}
       ${media.length && !faceIds ? `<div class="cfolders">${SG.folderBar({ media, names: folders.map((f) => f.name), cur: folder, kind, mainLabel: 'More photos', thumb: (m) => q(m, 'thumb') })}</div>` : ''}
       ${media.length && !faceIds ? `<h2 class="cnow" id="now">${folder === null ? { all: 'All photos and videos', photo: 'All photos', video: 'All videos' }[media.some((m) => m.is_video) ? kind : 'photo'] : folder === '' ? 'More photos' : esc(folder.replace(/ \/ /g, ' › '))} <i>${shown.length.toLocaleString('en-IN')}${folder !== null && kind !== 'all' ? (kind === 'photo' ? ' photo' : ' video') + (shown.length === 1 ? '' : 's') : ''}${mine ? ' selected' : ''}</i></h2>` : ''}
       <main class="cgrid" id="grid">${shown.length ? shown.map((m, i) => `<div class="tile ${m.selected ? 'selring' : ''}">
           <img loading="lazy" src="${q(m, 'thumb')}" alt="" data-open="${i}" style="cursor:zoom-in">
-          ${m.is_video ? '<span class="vbadge">▶ VIDEO</span>' : ''}
-          ${g.allow_download ? `<a class="dl" href="${q(m, 'download')}" title="Download">⬇</a>` : ''}
-          <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" ${g.locked ? 'disabled' : ''} aria-label="Select for print">♥</button></div>`).join('')
+          ${m.is_video ? `<span class="play">${icon('play')}</span>` : ''}
+          ${g.allow_download ? `<a class="dl" href="${q(m, 'download')}" title="Download" aria-label="Download">${icon('down')}</a>` : ''}
+          <button class="heart ${m.selected ? 'on' : ''}" data-sel="${m.id}" ${g.locked ? 'disabled' : ''} aria-label="Select for the album">${icon('heart')}</button></div>`).join('')
         : `<div class="empty">${mine ? 'You have not selected any photo yet.' : 'No photos here yet.'}</div>`}</main>
       <footer class="cfoot">${logo || avatar}<div class="cwho"><b>${esc(g.owner)}</b>${st.person ? `<span>${esc(st.person)}</span>` : ''}${st.email ? `<a href="mailto:${esc(st.email)}">${esc(st.email)}</a>` : ''}${st.phone ? `<a href="tel:${esc(st.phone)}">${esc(st.phone)}</a>` : ''}</div><div class="sp"></div>
         ${wa ? `<a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}${st.insta ? `<a class="btn" href="https://instagram.com/${esc(st.insta)}" target="_blank" rel="noopener">Instagram</a>` : ''}
@@ -81,9 +81,9 @@
     if (dlMenu) dlMenu.onclick = () => {
       const nP = scope.filter((m) => !m.is_video).length, nV = scope.length - nP;
       SG.modal(`<h3>Download</h3><div class="dlparts">
-        <button class="btn gold" data-d="all">⬇ ${faceIds ? 'My photos' : { all: folder !== null ? 'This folder' : 'Everything', photo: 'Photos', video: 'Videos' }[kind]} · ${scope.length} files</button>
-        ${nV && nP ? `<button class="btn" data-d="photos">⬇ Photos only · ${nP}</button><button class="btn" data-d="videos">⬇ Videos only · ${nV}</button>` : ''}
-        <button class="btn" data-d="sel" ${sel.length ? '' : 'disabled'}>♥ Selected photos · ${sel.length}</button></div>
+        <button class="btn gold" data-d="all">${icon('down')}${faceIds ? 'My photos' : { all: folder !== null ? 'This folder' : 'Everything', photo: 'Photos', video: 'Videos' }[kind]} · ${scope.length} files</button>
+        ${nV && nP ? `<button class="btn" data-d="photos">${icon('image')}Photos only · ${nP}</button><button class="btn" data-d="videos">${icon('play')}Videos only · ${nV}</button>` : ''}
+        <button class="btn" data-d="sel" ${sel.length ? '' : 'disabled'}>${icon('heart')}Selected photos · ${sel.length}</button></div>
         <div class="row-end"><button class="btn" data-close>Cancel</button></div>`, (d) => {
         d.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => {
           const k = b.dataset.d; d.close();
@@ -110,12 +110,12 @@
 
   // Find my photos: the selfie stays on this phone; only its face print (128 numbers) is sent to be compared.
   function findMe() {
-    const d = SG.modal(`<div><h3>🤳 Find my photos</h3>
+    const d = SG.modal(`<div><h3>Find my photos</h3>
       <p class="sub">Take a selfie (or choose a clear photo of your face). We will show every photo you are in.</p>
-      <p class="muted small" style="margin-top:8px">🔒 Your selfie is <b>not uploaded or saved</b>. It is read on this phone only, and just a face code is matched with this gallery.</p>
+      <p class="muted small" style="margin-top:8px">Your selfie is <b>not uploaded or saved</b>. It is read on this phone only, and just a face code is matched with this gallery.</p>
       <div class="btnrow" style="margin-top:16px;flex-wrap:wrap">
-        <label class="btn gold">📷 Take selfie<input type="file" accept="image/*" capture="user" id="selfieCam" hidden></label>
-        <label class="btn">🖼 Choose photo<input type="file" accept="image/*" id="selfieFile" hidden></label></div>
+        <label class="btn gold">${icon('camera')}Take a selfie<input type="file" accept="image/*" capture="user" id="selfieCam" hidden></label>
+        <label class="btn">${icon('image')}Choose a photo<input type="file" accept="image/*" id="selfieFile" hidden></label></div>
       <p class="sub" id="faceMsg" style="margin-top:14px"></p>
       <div class="row-end"><button type="button" class="btn" data-close>Close</button></div></div>`);
     const msg = d.querySelector('#faceMsg');
@@ -166,14 +166,14 @@
   function submitDialog() {
     const count = data.media.filter((m) => m.selected).length;
     if (!count && !confirm('You have not selected any photo. Submit anyway?')) return;
-    SG.modal(`<form><h3>Submit your selection</h3><p class="sub">You selected <b>${count}</b> photos for print. After submitting you can’t change it (the studio can unlock it for you).</p>
+    SG.modal(`<form><h3>Submit your selection</h3><p class="sub">You selected <b>${count}</b> photos for the album. After submitting you can’t change it (the studio can unlock it for you).</p>
       <label>Your name</label><input name="name" required maxlength="80" placeholder="Your name">
       <label>Message (optional)</label><textarea name="note" maxlength="500" rows="3" placeholder="e.g. Please include all varmala photos"></textarea>
       <div class="row-end"><button type="button" class="btn" data-close>Back</button><button class="btn gold">Submit</button></div></form>`, (d) => {
       const f = d.querySelector('form');
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
-        try { await api('share_submit', { t: token, ...SG.formData(f) }); d.close(); toast('Thank you! Selection sent ✓'); load(); }
+        try { await api('share_submit', { t: token, ...SG.formData(f) }); d.close(); toast('Thank you! Selection sent'); load(); }
         catch (err) { toast(err.message, true); }
       });
     });
