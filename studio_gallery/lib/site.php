@@ -5,7 +5,7 @@ require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 require_once __DIR__ . '/jobs.php';
 
-const SITE_V = '202612261014';
+const SITE_V = '202612261021';
 const POLICY_DATE = '26 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -55,6 +55,7 @@ const SITE_LEGAL = ['terms' => 'Terms & Conditions', 'privacy' => 'Privacy Polic
 function site_schema(): string {
     $u = base_url() . '/'; $org = ['@type' => 'Organization', '@id' => $u . '#org', 'name' => biz_name(), 'url' => $u, 'logo' => $u . 'assets/icon-192.png'];
     if ($e = setting('support_email')) $org['email'] = $e;
+    if ($p = public_phone()) $org['telephone'] = $p;
     $offers = array_map(fn($p) => ['@type' => 'Offer', 'name' => $p['name'], 'price' => number_format($p['price_paise'] / 100, 2, '.', ''), 'priceCurrency' => 'INR', 'url' => $u . page_link('pricing')], plans_public());
     return json_encode(['@context' => 'https://schema.org', '@graph' => [$org,
         ['@type' => 'WebSite', 'name' => site_name(), 'url' => $u, 'publisher' => ['@id' => $u . '#org']],
@@ -143,6 +144,7 @@ function page_foot(): void {
       <?php if ($ph): ?><a href="<?= h(tel_url($ph)) ?>"><?= h($ph) ?></a><?php endif ?>
       <?php if ($wa): ?><a href="<?= h($wa) ?>" target="_blank" rel="noopener">Chat on WhatsApp</a><?php endif ?>
       <?php if ($em): ?><a href="mailto:<?= h($em) ?>"><?= h($em) ?></a><?php endif ?>
+      <?php if ($hr = setting('support_hours')): ?><p><?= h($hr) ?></p><?php endif ?>
       <?php if ($ad): ?><p><?= nl2br(h($ad)) ?></p><?php endif ?>
       <?php if (!$ph && !$wa && !$em): ?><a href="contact">Contact us</a><?php endif ?>
     </div>

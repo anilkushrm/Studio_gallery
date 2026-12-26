@@ -474,6 +474,7 @@
         <div><label>Phone</label><input name="support_phone" value="${esc(s.support_phone)}"></div>
         <div><label>Show phone number on website pages?</label><select name="show_phone"><option value="0">No, keep it hidden</option><option value="1"${s.show_phone === '1' ? ' selected' : ''}>Yes, show it</option></select><p class="hint">WhatsApp and email are always shown when filled.</p></div>
         <div><label>Email</label><input name="support_email" type="email" value="${esc(s.support_email)}"></div>
+        <div class="full"><label>Support hours</label><input name="support_hours" maxlength="80" value="${esc(s.support_hours)}" placeholder="e.g. Monday to Saturday, 10 AM to 7 PM (IST)"></div>
       </div></section>
       <section class="panel"><h4>Business details <span class="muted" style="font-weight:400">(shown on Contact, policy pages and footer — Razorpay checks these)</span></h4><div class="form-grid">
         <div><label>Business / legal name</label><input name="biz_name" maxlength="120" value="${esc(s.biz_name)}" placeholder="Same name as on your PAN / bank / Razorpay"></div>

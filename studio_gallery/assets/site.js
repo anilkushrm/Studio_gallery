@@ -6,7 +6,7 @@
   menu.addEventListener('click', (e) => { if (e.target.closest('a')) { menu.classList.remove('open'); burger.setAttribute('aria-expanded', false); burger.textContent = 'Menu'; } });
 
   // light header text while a dark block is behind it
-  const top = document.querySelector('.top'), darks = [...document.querySelectorAll('.dk,.phead,.foot')];
+  const top = document.querySelector('.top'), darks = [...document.querySelectorAll('.dk,.phead,.foot, .ab-team')];
   let tick = false;
   const wa = document.querySelector('.wa');
   const tone = () => { tick = false; if (wa) wa.classList.toggle('show', scrollY > innerHeight * .8); const y = top.getBoundingClientRect().top + 33; top.classList.toggle('ondark', darks.some((d) => { const r = d.getBoundingClientRect(); return r.top < y && r.bottom > y; })); };
@@ -181,5 +181,19 @@
     };
     days.addEventListener('click', (e) => pick(e.target.closest('button'))); days.addEventListener('focusin', (e) => pick(e.target.closest('button')));
     if (matchMedia('(hover:hover)').matches) days.addEventListener('pointerover', (e) => pick(e.target.closest('button')));
+  }
+
+  // Contact page: the message opens in the visitor's own WhatsApp or email app
+  const ask = document.getElementById('ask');
+  if (ask) {
+    const $ = (i) => document.getElementById(i);
+    $('aTopic').addEventListener('change', (e) => { $('aTip').textContent = e.target.selectedOptions[0].dataset.tip; });
+    ask.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const mail = !ask.action.startsWith('https:') || (e.submitter && e.submitter.value === 'mail'), topic = $('aTopic').value, studio = $('aStudio').value.trim();
+      const text = `${$('aMsg').value.trim()}\n\n${$('aName').value.trim()}${studio ? ', ' + studio : ''}`;
+      if (mail) location.href = `mailto:${ask.dataset.mail}?subject=${encodeURIComponent(`${topic} – ${ask.dataset.site}`)}&body=${encodeURIComponent(text)}`;
+      else window.open(`${ask.action}?text=${encodeURIComponent(`${ask.dataset.site}: ${topic}\n\n${text}`)}`, '_blank', 'noopener');
+    });
   }
 }

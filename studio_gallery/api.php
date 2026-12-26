@@ -1297,7 +1297,7 @@ function route_admin_payments(): void {
     out(['payments' => $rows]);
 }
 
-const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify', 'keep_days', 'mail_type', 'mail_user', 'mail_host', 'mail_port'];
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'support_hours', 'trial_days', 'smug_api_key', 'rz_key_id', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify', 'keep_days', 'mail_type', 'mail_user', 'mail_host', 'mail_port'];
 const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret', 'rz_webhook_secret', 'mail_pass'];
 
 function route_admin_settings(): void {

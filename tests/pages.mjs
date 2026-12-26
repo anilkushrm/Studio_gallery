@@ -8,8 +8,9 @@ for (const p of pages) { const r = await get(p); ck(p + ' loads', r.s === 200 &&
 const links = new Set(); for (const p of pages) for (const m of (await get(p)).t.matchAll(/(?:href|src)="([^"#:]+?)(?:[?#][^"]*)?"/g)) links.add(m[1]);
 for (const l of links) ck('link ' + l, (await get(l)).s === 200);
 ck('no .html or .php in page links', ![...links].some((l) => /\.(html|php)$/.test(l)), [...links].join(' '));
+{ const { t } = await get('contact'); ck('support contact is filled in', ['+91 95077 36068', 'wa.me/919507736068', 'support@aiphotoflow.in', '10 AM to 7 PM'].every((x) => t.includes(x))); }
 const db = (q) => execFileSync('sqlite3', [DATA + '/app.sqlite', q]);
-db("INSERT OR REPLACE INTO settings(k,v) VALUES('biz_name','Test <b>Studio</b>'),('biz_address','Line 1\nCity 800001'),('support_phone','9000000000'),('support_email','a@b.co'),('support_whatsapp','09111111111'),('refund_days','3')");
+db("INSERT OR REPLACE INTO settings(k,v) VALUES('biz_name','Test <b>Studio</b>'),('biz_address','Line 1\nCity 800001'),('support_phone','9000000000'),('support_email','a@b.co'),('support_whatsapp','09111111111'),('refund_days','3'),('show_phone','0')");
 db('UPDATE plans SET price_paise=12345600, mrp_paise=24999900 WHERE days=365');
 let r = await get('contact'); ck('contact shows details, escaped', r.t.includes('City 800001') && r.t.includes('Test &lt;b&gt;Studio') && !r.t.includes('<b>Studio</b>') && r.t.includes('wa.me/919111111111'));
 for (const p of pages) ck(p + ' does not show the phone number', !(await get(p)).t.includes('9000000000'));

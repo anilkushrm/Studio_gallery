@@ -245,6 +245,13 @@ function db(): PDO {
     if (!$pdo->query("SELECT 1 FROM settings WHERE k = 'trial14_v1'")->fetchColumn()) {
         $pdo->exec("INSERT OR REPLACE INTO settings (k, v) VALUES ('trial_days', '14'), ('trial14_v1', '1')");
     }
+    // One time: same support contact as aiphotoflow.in (admin can change it in Settings; the old values stay in contact_old)
+    if (!$pdo->query("SELECT 1 FROM settings WHERE k = 'contact_v1'")->fetchColumn()) {
+        $old = $pdo->query("SELECT k, v FROM settings WHERE k IN ('support_whatsapp', 'support_phone', 'support_email', 'show_phone')")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $put = $pdo->prepare('INSERT OR REPLACE INTO settings (k, v) VALUES (?, ?)');
+        foreach (['support_whatsapp' => '919507736068', 'support_phone' => '+91 95077 36068', 'support_email' => 'support@aiphotoflow.in', 'show_phone' => '1',
+            'support_hours' => 'Monday to Saturday, 10 AM to 7 PM (IST)', 'contact_old' => json_encode($old), 'contact_v1' => '1'] as $k => $v) $put->execute([$k, $v]);
+    }
     // Admin protection (lib/security.php)
     foreach (["ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN totp_on INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN backup_codes TEXT NOT NULL DEFAULT ''", "ALTER TABLE login_fails ADD COLUMN who TEXT NOT NULL DEFAULT ''"] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
