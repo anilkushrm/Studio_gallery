@@ -12,7 +12,7 @@ class C { constructor() { this.cookie = ''; this.csrf = ''; }
   async post(r, d = {}) { return (await this.raw('api.php?r=' + r, { method: 'POST', headers: { 'X-CSRF': this.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(d) })).json(); } }
 const mk = async () => { const c = new C(); await c.me(); return c; };
 const body = (raw) => Buffer.from(raw.split(/\r?\n\r?\n/).slice(1).join('').replace(/=====END[\s\S]*/, '').replace(/\s/g, ''), 'base64').toString();
-const lastMail = () => { const a = fs.existsSync(W + '/mail.txt') ? fs.readFileSync(W + '/mail.txt', 'utf8').split('=====END\n').filter(Boolean) : []; return { n: a.length, raw: a.at(-1) || '' }; };
+const lastMail = () => { const a = fs.existsSync(W + '/mail.txt') ? fs.readFileSync(W + '/mail.txt', 'utf8').split('=====END\n').filter(Boolean).filter((m) => /Your code to set/.test(body(m))) : []; return { n: a.length, raw: a.at(-1) || '' }; };
 const codeOf = (t) => t.match(/\n(\d{6})\n/)?.[1];
 const later = () => db('UPDATE reset_log SET at = at - 61');
 

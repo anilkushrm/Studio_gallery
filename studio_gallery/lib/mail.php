@@ -120,12 +120,11 @@ function route_forgot_reset(): void {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') fail('Unknown request', 404);
     $code = preg_replace('/\D/', '', str_in('code', 20));
     $pass = (string)(input()['password'] ?? '');
-    if (strlen($pass) < 6) fail('Password must be at least 6 characters.');
-    $st = db()->prepare("SELECT u.id, u.role, r.code_hash, r.expires_at FROM users u JOIN password_resets r ON r.user_id = u.id WHERE u.email = ? AND u.status = 'active'");
+    if (strlen($pass) < 8) fail('Password must be at least 8 characters.');
+    $st = db()->prepare("SELECT u.*, r.code_hash, r.expires_at FROM users u JOIN password_resets r ON r.user_id = u.id WHERE u.email = ? AND u.status = 'active'");
     $st->execute([strtolower(str_in('email', 120))]);
     $x = $st->fetch();
     if (!$x || (int)$x['expires_at'] < time()) fail('This code is over. Please ask for a new code.', 410, 'CODE_OVER');
-    if ($x['role'] === 'admin' && strlen($pass) < 8) fail('Admin password must be at least 8 characters.');
     // Count the try before checking, so parallel guesses cannot get extra tries
     $up = db()->prepare('UPDATE password_resets SET tries = tries + 1 WHERE user_id = ? AND tries < ?');
     $up->execute([$x['id'], RESET_TRIES]);
@@ -134,10 +133,12 @@ function route_forgot_reset(): void {
     $del = db()->prepare('DELETE FROM password_resets WHERE user_id = ? AND code_hash = ?');
     $del->execute([$x['id'], $x['code_hash']]);
     if ($del->rowCount() !== 1) fail('This code is over. Please ask for a new code.', 410, 'CODE_OVER');
-    db()->prepare('UPDATE users SET pass_hash = ?, last_login_at = ? WHERE id = ?')->execute([password_hash($pass, PASSWORD_DEFAULT), time(), $x['id']]);
-    db()->prepare('DELETE FROM login_fails WHERE ip = ?')->execute([client_ip()]);
-    sign_in((int)$x['id']);
-    out(['message' => 'New password saved.']);
+    $hash = password_hash($pass, PASSWORD_DEFAULT);
+    db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([$hash, $x['id']]);
+    if ($x['role'] === 'admin') audit('Admin password reset by email', device_name(), $x['email']);
+    // Wrong passwords are forgiven; wrong authenticator codes are counted under another name and stay
+    db()->prepare('DELETE FROM login_fails WHERE who = ?')->execute([$x['email']]);
+    finish_login(['pass_hash' => $hash] + $x);   // an admin with an authenticator still needs its code
 }
 
 function route_admin_mail_test(): void {

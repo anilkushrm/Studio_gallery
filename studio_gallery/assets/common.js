@@ -283,7 +283,7 @@ document.addEventListener('change', (e) => {
 
 // Forgot password: email → 6-digit code → new password. o = { email, min, help, done }
 SG.forgot = (o) => SG.modal('<div id="fgb"></div>', (d) => {
-  const box = d.querySelector('#fgb'), min = o.min || 6; let email = (o.email || '').trim(), timer;
+  const box = d.querySelector('#fgb'), min = o.min || 8; let email = (o.email || '').trim(), timer;
   d.addEventListener('close', () => clearInterval(timer));
   const err = (m) => { box.querySelector('.fe').innerHTML = m ? `<div class="flash err">${SG.esc(m)}</div>` : ''; };
   const bind = () => {
@@ -314,10 +314,39 @@ SG.forgot = (o) => SG.modal('<div id="fgb"></div>', (d) => {
     box.querySelector('form').onsubmit = async (e) => {
       e.preventDefault(); err('');
       try {
-        await SG.busy(box.querySelector('.pri'), () => SG.api('forgot_reset', { email, code: box.querySelector('#fgC').value, password: box.querySelector('#fgP').value }));
-        d.close(); SG.toast('New password saved'); await o.done();
+        const j = await SG.busy(box.querySelector('.pri'), () => SG.api('forgot_reset', { email, code: box.querySelector('#fgC').value, password: box.querySelector('#fgP').value }));
+        d.close(); SG.toast('New password saved'); if (j.need_code) SG.loginCode(o.done); else await o.done();
       } catch (x) { err(x.message); }
     };
   };
   askEmail();
 });
+
+// Admin with Google Authenticator: second step after the password
+SG.loginCode = (done) => SG.modal(`<h3>Enter the code</h3><p class="sub">Open <b>Google Authenticator</b> on your phone and type the 6-digit code for this website.</p><div class="fe"></div>
+  <form><label for="lcC">Code from the app</label><input id="lcC" name="code" class="otp" required inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="000000">
+  <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Log in</button></div></form>
+  <p class="note"><button type="button" class="linkbtn" id="lcB">No phone? Use a backup code</button></p>`, (d) => {
+  const f = d.querySelector('form'), c = f.code, err = (m) => { d.querySelector('.fe').innerHTML = m ? `<div class="flash err">${SG.esc(m)}</div>` : ''; };
+  let backup = false; c.focus();
+  d.querySelector('#lcB').onclick = (e) => {
+    backup = !backup; err(''); c.value = ''; c.inputMode = backup ? 'text' : 'numeric'; c.placeholder = backup ? 'ABCDE-FGHJK' : '000000';
+    d.querySelector('label').textContent = backup ? 'Backup code' : 'Code from the app'; e.target.textContent = backup ? 'Use the code from the app' : 'No phone? Use a backup code'; c.focus();
+  };
+  c.oninput = () => { if (!backup && /^\d{6}$/.test(c.value.replace(/\s/g, ''))) f.requestSubmit(); };
+  f.onsubmit = async (e) => {
+    e.preventDefault(); if (f.dataset.busy) return; f.dataset.busy = 1; err('');
+    try { await SG.busy(f.querySelector('.pri'), () => SG.api('login_code', { code: c.value })); d.close(); await done(); }
+    catch (x) { c.value = ''; if (x.code === 'RESTART') { d.close(); SG.toast(x.message, true); } else err(x.message); }
+    finally { delete f.dataset.busy; }
+  };
+});
+// Draws a QR code on this device only (used for the authenticator secret, which must not be sent anywhere)
+SG.qrImage = async function (text) {
+  if (!window.qrcode) await new Promise((ok, no) => { const t = document.createElement('script'); t.src = 'assets/qr.js'; t.onload = ok; t.onerror = () => no(new Error('Could not load. Please check your internet.')); document.head.appendChild(t); });
+  const q = window.qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), k = 6, m = 4, c = document.createElement('canvas'); c.width = c.height = (n + m * 2) * k; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let i = 0; i < n; i++) if (q.isDark(r, i)) x.fillRect((i + m) * k, (r + m) * k, k, k);
+  return c.toDataURL('image/png');
+};

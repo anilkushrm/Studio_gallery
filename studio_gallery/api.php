@@ -10,14 +10,18 @@ require __DIR__ . '/lib/razorpay.php';
 require __DIR__ . '/lib/studio_site.php';
 require __DIR__ . '/lib/site_api.php';
 require __DIR__ . '/lib/mail.php';
+require __DIR__ . '/lib/jobs.php';
+require __DIR__ . '/lib/security.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
+header('X-Frame-Options: SAMEORIGIN');
 
 // ================================================================= public
 
 function route_me(): void {
     ensure_htaccess();
+    jobs_soon();
     $u = current_user();
     $setup = setup_open();
     if ($setup) setup_code();   // writes SETUP_CODE.php next to admin.html
@@ -39,6 +43,7 @@ function site_info(): array {
         'support_email' => setting('support_email'),
         'support_phone' => setting('show_phone') === '1' ? setting('support_phone') : '',
         'trial_days' => (int)setting('trial_days', '0'),
+        'keep_days' => keep_days(),
         'smug_connected' => smug_connected(),
         'mail_ready' => mail_ready(),
         'payments_ready' => rz_ready(),
@@ -60,13 +65,23 @@ function route_register(): void {
     $pass = (string)(input()['password'] ?? '');
     if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Please enter your name and a valid email.');
     if (strlen(preg_replace('/\D/', '', $phone)) < 10) fail('Please enter a valid mobile number.');
-    if (strlen($pass) < 6) fail('Password must be at least 6 characters.');
+    if (strlen($pass) < 8) fail('Password must be at least 8 characters.');
+    db()->prepare('DELETE FROM signups WHERE at < ?')->execute([time() - 3600]);
+    $c = db()->prepare('SELECT COUNT(*) FROM signups WHERE ip = ?');
+    $c->execute([client_ip()]);
+    if ((int)$c->fetchColumn() >= 10) fail('Too many new accounts from this connection. Please try again after one hour.', 429);
     $st = db()->prepare('SELECT 1 FROM users WHERE email = ?');
     $st->execute([$email]);
     if ($st->fetchColumn()) fail('An account with this email already exists. Please log in.');
+    db()->prepare('INSERT INTO signups (ip, at) VALUES (?, ?)')->execute([client_ip(), time()]);
     $trial = max(0, (int)setting('trial_days', '0'));
+    // One free trial for one mobile number
+    $st = db()->prepare("SELECT 1 FROM users WHERE substr(phone, -10) = ?");
+    $st->execute([substr(preg_replace('/\D/', '', $phone), -10)]);
+    if ($st->fetchColumn()) $trial = 0;
     db()->prepare('INSERT INTO users (email, name, phone, pass_hash, created_at, last_login_at, plan_expires_at, studio_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([$email, $name, $phone, password_hash($pass, PASSWORD_DEFAULT), time(), time(), $trial ? time() + $trial * 86400 : 0, str_in('studio_name', 60)]);
+    if ($trial) after_answer(fn() => send_mail($email, 'Welcome to ' . site_name(), "Hello $name,\n\nYour account is ready and your free trial runs for $trial days, till " . date('d M Y', time() + $trial * 86400) . ". Upload complete weddings, share one private link with each couple and receive their album selection.\n\nWe will email you before the trial ends.\n\n" . site_name_line()));
     sign_in((int)db()->lastInsertId());
     out(['user' => public_user(current_user_fresh())]);
 }
@@ -78,16 +93,18 @@ function current_user_fresh(): array {
 }
 
 function route_login(): void {
-    if (too_many_fails()) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
     $email = strtolower(str_in('email', 120));
+    if (too_many_fails($email)) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
     $st = db()->prepare('SELECT * FROM users WHERE email = ?');
     $st->execute([$email]);
     $u = $st->fetch();
-    if (!$u || !password_verify((string)(input()['password'] ?? ''), $u['pass_hash'])) { note_fail(); fail('Wrong email or password.', 401); }
+    if (!$u || !password_verify((string)(input()['password'] ?? ''), $u['pass_hash'])) {
+        note_fail($email);
+        if ($u && $u['role'] === 'admin') audit('Wrong admin password', device_name(), $email);
+        fail('Wrong email or password.', 401);
+    }
     if ($u['status'] !== 'active') fail('Your account is blocked. Please contact the admin.', 403);
-    sign_in((int)$u['id']);
-    db()->prepare('UPDATE users SET last_login_at = ? WHERE id = ?')->execute([time(), $u['id']]);
-    out(['user' => public_user($u)]);
+    finish_login($u);
 }
 
 function route_logout(): void {
@@ -108,12 +125,14 @@ function route_setup_admin(): void {
     $email = strtolower(str_in('email', 120));
     $pass = (string)(input()['password'] ?? '');
     if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($pass) < 8) fail('Enter name, valid email and a password of at least 8 characters.');
-    $st = db()->prepare('SELECT id FROM users WHERE email = ?');
+    $st = db()->prepare('SELECT id, role FROM users WHERE email = ?');
     $st->execute([$email]);
-    $id = $st->fetchColumn();
+    $has = $st->fetch();
+    if ($has && $has['role'] !== 'admin' && admin_exists()) fail('This email belongs to a studio account. Please use another email for the admin.');
+    $id = $has ? $has['id'] : 0;
     // Reset with a new email: the same admin account gets it, no second admin
     if (!$id) $id = db()->query("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")->fetchColumn();
-    if ($id) db()->prepare("UPDATE users SET role = 'admin', name = ?, email = ?, pass_hash = ?, status = 'active' WHERE id = ?")->execute([$name, $email, password_hash($pass, PASSWORD_DEFAULT), $id]);
+    if ($id) db()->prepare("UPDATE users SET role = 'admin', name = ?, email = ?, pass_hash = ?, status = 'active', totp_secret = '', totp_on = 0, backup_codes = '' WHERE id = ?")->execute([$name, $email, password_hash($pass, PASSWORD_DEFAULT), $id]);
     else {
         db()->prepare("INSERT INTO users (email, name, pass_hash, role, created_at, last_login_at) VALUES (?, ?, ?, 'admin', ?, ?)")
             ->execute([$email, $name, password_hash($pass, PASSWORD_DEFAULT), time(), time()]);
@@ -122,6 +141,7 @@ function route_setup_admin(): void {
     @unlink(__DIR__ . '/SETUP_CODE.php');
     @unlink(__DIR__ . '/RESET_ADMIN.txt');
     set_setting('setup_code', '');
+    audit('Admin login set with the setup code', device_name(), $email);
     sign_in((int)$id);
     out();
 }
@@ -130,12 +150,14 @@ function route_setup_admin(): void {
 
 function route_change_password(): void {
     $u = require_user();
-    if (!password_verify((string)(input()['current'] ?? ''), $u['pass_hash'])) fail('Current password is wrong.');
+    if (too_many_fails($u['email'])) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
+    if (!password_verify((string)(input()['current'] ?? ''), $u['pass_hash'])) { note_fail($u['email']); fail('Current password is wrong.'); }
     $new = (string)(input()['new'] ?? '');
-    if (strlen($new) < 6) fail('New password must be at least 6 characters.');
+    if (strlen($new) < 8) fail('New password must be at least 8 characters.');
     db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $u['id']]);
     unset($_SESSION['pw']);   // stay logged in here
-    out(['message' => 'Password changed.']);
+    if ($u['role'] === 'admin') audit('Admin password changed');
+    out(['message' => 'Password changed. Other devices are logged out.']);
 }
 
 // ----------------------------------------------------------------- studio branding + enquiries
@@ -1018,6 +1040,8 @@ function route_admin_payment_proof(): void {
     send_private_image($f !== '' && !str_contains($f, '..') ? sg_data_dir() . '/' . $f : '');
 }
 
+function payer(int $id): string { $s = db()->prepare('SELECT email FROM users WHERE id = ?'); $s->execute([$id]); return (string)$s->fetchColumn(); }
+
 function route_admin_payment_review(): void {
     $admin = require_admin();
     $decision = str_in('decision', 10);
@@ -1034,12 +1058,14 @@ function route_admin_payment_review(): void {
                 ->execute([time(), time(), $p['utr'] ? 'UPI ' . $p['utr'] : 'UPI (approved)', 'Approved by ' . $admin['email'], $p['id']]);
             $exp = extend_plan((int)$p['user_id'], (int)$p['days'], $p['plan_id'] ? (int)$p['plan_id'] : null);
             $pdo->commit();
+            audit('Payment approved', payer((int)$p['user_id']) . ', ' . $p['plan_name'] . ', ₹' . $p['amount_paise'] / 100);
             out(['message' => 'Approved. Plan active till ' . date('d M Y', $exp) . '.', 'expires' => $exp]);
         }
         if ($decision === 'reject') {
             $pdo->prepare("UPDATE payments SET status = 'rejected', reviewed_at = ?, reject_reason = ? WHERE id = ?")
                 ->execute([time(), mb_substr(str_in('reason', 200), 0, 200), $p['id']]);
             $pdo->commit();
+            audit('Payment rejected', payer((int)$p['user_id']) . ', ₹' . $p['amount_paise'] / 100);
             out(['message' => 'Payment rejected.']);
         }
         $pdo->rollBack();
@@ -1089,6 +1115,8 @@ function route_rz_webhook(): void {
 
 function route_admin_stats(): void {
     require_admin();
+    // The real address of this website, for links in reminder emails (never taken from a stranger's request)
+    if (setting('home_url') !== base_url(true)) { set_setting('home_url', base_url(true)); set_setting('app_url', base_url(true) . '/' . page_link('app')); }
     $q = fn($sql, $p = []) => (function () use ($sql, $p) { $s = db()->prepare($sql); $s->execute($p); return (int)$s->fetchColumn(); })();
     $monthStart = strtotime(date('Y-m-01 00:00:00'));
     out(['stats' => [
@@ -1102,8 +1130,13 @@ function route_admin_stats(): void {
         'galleries' => $q('SELECT COUNT(*) FROM galleries'),
         'files' => $q('SELECT COUNT(*) FROM media'),
         'bytes' => $q('SELECT COALESCE(SUM(size), 0) FROM media'),
-    ], 'site' => site_info(), 'smug_nick' => setting('smug_nick'), 'expiring' => expiring_users(),
+    ], 'totp_on' => (int)current_user()['totp_on'] === 1, 'site' => site_info(), 'smug_nick' => setting('smug_nick'), 'expiring' => expiring_users(), 'purging' => purging_users(), 'keep_days' => keep_days(),
         'biz_missing' => array_values(array_filter(array_map(fn($k, $t) => setting($k) === '' ? $t : '', ['biz_name', 'biz_address', 'support_email'], ['business name', 'address', 'email'])))]);
+}
+
+/** Ended accounts whose files will be deleted (the admin can add days to stop it). */
+function purging_users(): array {
+    return db()->query("SELECT id, name, email, phone, plan_expires_at, purge_at FROM users WHERE role = 'user' AND status = 'active' AND purge_at > 0 ORDER BY purge_at LIMIT 100")->fetchAll();
 }
 
 /** Users whose plan ends within 5 days (so the admin can remind them). */
@@ -1117,7 +1150,7 @@ function expiring_users(): array {
 function route_admin_users(): void {
     require_admin();
     $search = '%' . str_in('q', 80) . '%';
-    $st = db()->prepare("SELECT u.id, u.name, u.email, u.phone, u.role, u.status, u.plan_expires_at, u.created_at, u.last_login_at, p.name AS plan_name,
+    $st = db()->prepare("SELECT u.id, u.name, u.email, u.phone, u.role, u.status, u.plan_expires_at, u.purge_at, u.purged_at, u.created_at, u.last_login_at, p.name AS plan_name,
         (SELECT COUNT(*) FROM galleries g WHERE g.user_id = u.id) AS galleries,
         (SELECT COUNT(*) FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE g.user_id = u.id) AS files,
         (SELECT COALESCE(SUM(m.size), 0) FROM media m JOIN galleries g ON g.id = m.gallery_id WHERE g.user_id = u.id) AS bytes,
@@ -1134,13 +1167,17 @@ function route_admin_user_action(): void {
     $st = db()->prepare('SELECT * FROM users WHERE id = ?');
     $st->execute([$id]);
     $u = $st->fetch();
-    if (!$u) fail('User not found.', 404);
+    if (!$u || $u['status'] === 'deleted') fail('User not found.', 404);
     $action = str_in('action', 30);
+    $note = fn(string $what, string $more = '') => audit($what, $u['email'] . ($more !== '' ? ", $more" : ''));
+    $end = fn(int $t) => date('d M Y', $t);
+    $still = $u['status'] === 'blocked' ? ' This user is still blocked: press Unblock too.' : '';
     switch ($action) {
         case 'reset_password':
             $new = (string)(input()['password'] ?? '');
             if ($new === '') $new = substr(str_replace(['-', '_'], '', random_token(9)), 0, 8);
-            if (strlen($new) < 6) fail('Password must be at least 6 characters.');
+            if (strlen($new) < 8) fail('Password must be at least 8 characters.');
+            $note('Password reset');
             db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
             if ($id === (int)$admin['id']) unset($_SESSION['pw']);
             out(['message' => 'New password set.', 'password' => $new]);
@@ -1152,28 +1189,42 @@ function route_admin_user_action(): void {
                 db()->prepare("INSERT INTO payments (user_id, plan_name, days, amount_paise, status, source, note, created_at, paid_at) VALUES (?, ?, ?, ?, 'paid', 'manual', ?, ?, ?)")
                     ->execute([$id, 'Manual (admin)', $days, max(0, (int)round((float)str_in('amount', 12) * 100)), 'Added by ' . $admin['email'], time(), time()]);
             }
-            out(['message' => "Plan extended till " . date('d M Y', $exp) . '.']);
+            $note('Days added', "$days days, till " . $end($exp));
+            out(['message' => 'Plan extended till ' . $end($exp) . '.' . $still]);
+        case 'set_end':   // exact last day, earlier or later than now
+            $d = str_in('date', 10);
+            $t = preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? strtotime("$d 23:59:59") : false;
+            if ($t === false || date('Y-m-d', $t) !== $d) fail('Please choose a date.');
+            if ($t < time()) fail('Choose today or a later date. To stop a plan now, press Deactivate.');
+            if ($t > time() + 3660 * 86400) fail('Please choose a date within 10 years.');
+            db()->prepare('UPDATE users SET plan_expires_at = ?, purge_at = 0 WHERE id = ?')->execute([$t, $id]);
+            $note('End date changed', $end((int)$u['plan_expires_at'] ?: time()) . ' to ' . $end($t));
+            out(['message' => 'Plan now ends on ' . $end($t) . '.' . $still]);
         case 'activate_plan':
             $ps = db()->prepare('SELECT * FROM plans WHERE id = ?');
             $ps->execute([int_in('plan_id')]);
             $plan = $ps->fetch();
             if (!$plan) fail('Choose a plan.');
-            $exp = extend_plan($id, (int)$plan['days'], (int)$plan['id']);
+            $exp = extend_plan($id, (int)$plan['days'], (int)$plan['id'], str_in('start', 10) === 'today');
             $amt = str_in('amount', 12);
             if ($amt !== '' && (float)$amt > 0) {
                 db()->prepare("INSERT INTO payments (user_id, plan_id, plan_name, days, amount_paise, status, source, note, created_at, paid_at) VALUES (?, ?, ?, ?, ?, 'paid', 'manual', ?, ?, ?)")
                     ->execute([$id, $plan['id'], $plan['name'], $plan['days'], (int)round((float)$amt * 100), 'Activated by ' . $admin['email'], time(), time()]);
             }
-            out(['message' => $plan['name'] . ' activated till ' . date('d M Y', $exp) . '.', 'expires' => $exp]);
+            $note('Plan activated', $plan['name'] . ', till ' . $end($exp) . ((float)$amt > 0 ? ', ₹' . (float)$amt : ', free'));
+            out(['message' => $plan['name'] . ' activated till ' . $end($exp) . '.' . $still, 'expires' => $exp]);
         case 'end_plan':
             db()->prepare('UPDATE users SET plan_expires_at = ? WHERE id = ?')->execute([time() - 1, $id]);
-            out(['message' => 'Plan deactivated. Uploads and client links are paused; files are kept.']);
+            $note('Plan deactivated');
+            out(['message' => 'Plan deactivated. Uploads and client links are stopped.' . (keep_days() && user_has_files($id) ? ' Files are kept for ' . keep_days() . ' days, then deleted.' : '')]);
         case 'block':
             if ($u['role'] === 'admin') fail('Admin account cannot be blocked.');
             db()->prepare("UPDATE users SET status = 'blocked' WHERE id = ?")->execute([$id]);
+            $note('User blocked');
             out(['message' => 'User blocked.']);
         case 'unblock':
             db()->prepare("UPDATE users SET status = 'active' WHERE id = ?")->execute([$id]);
+            $note('User unblocked');
             out(['message' => 'User unblocked.']);
         case 'delete':
             // Removes the account, all its galleries and every photo/video in SmugMug.
@@ -1197,6 +1248,7 @@ function route_admin_user_action(): void {
                 ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
             $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
             $pdo->commit();
+            $note('User deleted', $u['name']);
             site_wipe($id);
             foreach (['studio_logo', 'studio_poster'] as $c) if ((string)$u[$c] !== '') @unlink(sg_data_dir() . '/' . $u[$c]);
             out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
@@ -1207,7 +1259,8 @@ function route_admin_user_action(): void {
             $dup->execute([$email, $id]);
             if ($dup->fetchColumn()) fail('Another account already uses this email.');
             $new = (string)(input()['password'] ?? '');   // typed in the same window: save it too
-            if ($new !== '' && strlen($new) < 6) fail('Password must be at least 6 characters.');
+            if ($new !== '' && strlen($new) < 8) fail('Password must be at least 8 characters.');
+            $note('Details changed', ($email !== $u['email'] ? "new email $email" : '') . ($new !== '' ? ' new password' : ''));
             if ($new !== '') db()->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')->execute([password_hash($new, PASSWORD_DEFAULT), $id]);
             if ($new !== '' && $id === (int)$admin['id']) unset($_SESSION['pw']);
             db()->prepare('UPDATE users SET name = ?, email = ?, phone = ? WHERE id = ?')->execute([str_in('name', 80), $email, preg_replace('/[^0-9+]/', '', str_in('phone', 20)), $id]);
@@ -1227,14 +1280,15 @@ function route_admin_plan_save(): void {
     $name = str_in('name', 60);
     $price = (int)round((float)str_in('price', 12) * 100);
     $days = int_in('days');
-    if ($name === '' || $price < 100 || $days < 1) fail('Enter plan name, offer price (at least ₹1) and days.');
+    if ($name === '' || $price < 100 || $days < 1 || $days > 3650) fail('Enter plan name, offer price (at least ₹1) and days.');
     // Original price is only shown (crossed out). The user always pays $price (the offer / final price).
     $mrp = (int)round((float)str_in('mrp', 12) * 100);
     if ($mrp <= $price) $mrp = 0;
     $vals = [$name, $price, $mrp, str_in('offer_label', 40), $days, str_in('storage', 40) ?: 'Unlimited', str_in('description', 300), int_in('active') ? 1 : 0, int_in('sort')];
     if ($id) db()->prepare('UPDATE plans SET name = ?, price_paise = ?, mrp_paise = ?, offer_label = ?, days = ?, storage = ?, description = ?, active = ?, sort = ? WHERE id = ?')->execute([...$vals, $id]);
     else db()->prepare('INSERT INTO plans (name, price_paise, mrp_paise, offer_label, days, storage, description, active, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute($vals);
-    out(['message' => 'Plan saved.']);
+    audit('Price or plan saved', "$name: ₹" . $price / 100 . ($mrp ? ' (was ₹' . $mrp / 100 . ', ' . round((1 - $price / $mrp) * 100) . '% off)' : '') . ", $days days" . (int_in('active') ? '' : ', hidden'));
+    out(['message' => 'Plan saved. The website shows it now.']);
 }
 
 function route_admin_payments(): void {
@@ -1243,8 +1297,8 @@ function route_admin_payments(): void {
     out(['payments' => $rows]);
 }
 
-const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'rz_webhook_secret', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify', 'mail_type', 'mail_user', 'mail_host', 'mail_port'];
-const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret', 'mail_pass'];
+const ADMIN_SETTING_KEYS = ['site_name', 'support_whatsapp', 'support_email', 'support_phone', 'trial_days', 'smug_api_key', 'rz_key_id', 'pay_mode', 'upi_id', 'upi_name', 'biz_name', 'biz_city', 'biz_address', 'refund_days', 'show_phone', 'google_verify', 'keep_days', 'mail_type', 'mail_user', 'mail_host', 'mail_port'];
+const ADMIN_SECRET_KEYS = ['smug_api_secret', 'rz_key_secret', 'rz_webhook_secret', 'mail_pass'];
 
 function route_admin_settings(): void {
     require_admin();
@@ -1261,6 +1315,7 @@ function route_admin_settings_save(): void {
     require_admin();
     $in = input();
     $before = [setting('smug_api_key'), setting('smug_api_secret')];
+    $old = []; foreach ([...ADMIN_SETTING_KEYS, ...ADMIN_SECRET_KEYS] as $k) $old[$k] = setting($k);
     foreach (ADMIN_SETTING_KEYS as $k) if (array_key_exists($k, $in)) set_setting($k, mb_substr(trim((string)$in[$k]), 0, 300));
     foreach (ADMIN_SECRET_KEYS as $k) if (!empty($in[$k])) set_setting($k, trim((string)$in[$k]));   // blank = keep old
     if (array_key_exists('pay_mode', $in) && !in_array(setting('pay_mode'), ['manual', 'razorpay'], true)) set_setting('pay_mode', 'manual');
@@ -1268,6 +1323,8 @@ function route_admin_settings_save(): void {
     if (array_key_exists('google_verify', $in)) { $gv = (string)$in['google_verify']; if (preg_match('/content=["\']([^"\']+)/', $gv, $m)) $gv = $m[1]; set_setting('google_verify', preg_replace('/[^A-Za-z0-9_-]/', '', $gv)); }
     // The SmugMug login belongs to one API key: if the key or secret really changed, connect again.
     if ($before !== [setting('smug_api_key'), setting('smug_api_secret')]) smug_disconnect();
+    $changed = array_keys(array_filter($old, fn($v, $k) => $v !== setting($k), ARRAY_FILTER_USE_BOTH));
+    if ($changed) audit('Settings changed', implode(', ', $changed));   // names only, never the values
     // Read back what is stored, so the admin page can show exactly what was saved
     $c = smug_cfg();
     out(['message' => 'Settings saved.', 'smug_key_saved' => $c['key'] !== '', 'smug_secret_saved' => $c['secret'] !== '']);
@@ -1319,10 +1376,15 @@ function route_smug_callback(): void {
 function route_smug_disconnect(): void {
     require_admin();
     smug_disconnect();
+    audit('SmugMug disconnected');
     out(['message' => 'SmugMug disconnected.']);
 }
 
 // ================================================================= dispatch (at the end, so all constants above are defined)
+// Only these may be opened as a plain address. Everything that changes something needs POST and the page's own key,
+// so a link or picture on another website can never act for a logged-in admin or studio.
+const READ_ROUTES = ['me', 'plans', 'dashboard', 'gallery', 'enquiries', 'face_todo', 'face_src', 'thumb', 'view', 'download', 'zip', 'selected_txt', 'share', 'studio_logo', 'studio_poster', 'site', 'my_payments', 'pay_info', 'upi_qr',
+    'admin_stats', 'admin_users', 'admin_plans', 'admin_payments', 'admin_payment_proof', 'admin_qr', 'admin_settings', 'admin_sites', 'admin_security', 'smug_connect', 'smug_callback'];
 $r = preg_replace('/[^a-z_]/', '', (string)($_GET['r'] ?? ''));
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
@@ -1334,6 +1396,7 @@ try {
     if ($r !== 'site_enquiry' && site_for_host()) fail('Please open this on our main website.', 404);
 
     start_session();
+    if ($method !== 'POST' && !in_array($r, READ_ROUTES, true)) fail('Unknown request', 404);
     $publicPost = ['share_toggle', 'share_submit', 'share_face', 'share_enquiry', 'site_enquiry'];                 // client page (share token is the key)
     if ($method === 'POST' && !in_array($r, $publicPost, true)) check_csrf();
 
@@ -1342,5 +1405,6 @@ try {
     $fn();
 } catch (Throwable $e) {
     error_log('Studio Gallery: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-    fail($e instanceof PDOException ? 'Database error, please try again.' : ($e->getMessage() ?: 'Something went wrong'), 500);
+    // Our own messages are Exception or RuntimeException; anything else (PHP errors) stays in the log
+    fail($e instanceof PDOException ? 'Database error, please try again.' : (in_array(get_class($e), ['Exception', 'RuntimeException'], true) && $e->getMessage() !== '' ? $e->getMessage() : 'Something went wrong. Please try again.'), 500);
 }

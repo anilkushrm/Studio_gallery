@@ -374,3 +374,15 @@ textarea{resize:vertical}
 .showpw{display:flex;align-items:center;gap:8px;width:fit-content;margin:10px 0 0;font-weight:500;cursor:pointer}.showpw input{width:17px;height:17px;margin:0;accent-color:var(--wine)}
 .otp{font-size:22px!important;letter-spacing:8px;font-weight:600}.linkbtn{background:none;border:0;padding:8px;font:inherit;color:var(--wine);text-decoration:underline;cursor:pointer}.linkbtn:disabled{color:var(--muted);text-decoration:none;cursor:default}dialog .showpw input{margin:0}#sf [hidden]{display:none!important}
 #fgb form input{margin-top:0}#fgb .fe:not(:empty){margin-top:14px}
+
+/* login page, same look as the public website */
+@font-face{font-family:Anek;src:url(fonts/anek-latin-latin-800-normal.woff2) format("woff2");font-weight:800;font-display:swap}
+.auth-hero{position:relative;overflow:hidden;background:radial-gradient(60% 50% at 90% 70%,rgba(255,61,110,.45),transparent 70%),#1c030e;justify-content:flex-start;gap:clamp(40px,9vh,110px)}
+.auth-hero h2{font:800 clamp(44px,5.200vw,84px)/.95 Anek,Figtree,sans-serif;letter-spacing:-.035em;max-width:9em}
+.auth-hero mark{position:relative;display:inline-block;background:#ffb21a;color:#1c030e;padding:.02em .16em .08em;margin-top:.18em;border-radius:0 .13em .13em .13em;transform:rotate(-2deg)}.auth-hero mark::before{content:"";position:absolute;left:0;bottom:calc(100% - 1px);width:1.350em;height:.15em;background:#ffb21a;clip-path:polygon(0 0,86% 0,100% 100%,0 100%);border-radius:.1em .1em 0 0}
+.auth-hero p{opacity:1;color:#f6dde4;line-height:1.55}.auth-hero ul{list-style:none;margin-top:22px;font-size:16px;display:grid;gap:8px}.auth-hero li{position:relative;padding-left:26px}.auth-hero li::before{content:"";position:absolute;left:5px;top:4px;width:6px;height:11px;border:solid #ffb21a;border-width:0 2.500px 2.500px 0;transform:rotate(45deg)}
+.auth-pile{position:absolute;right:0;bottom:0;width:480px;height:250px}.auth-pile i{position:absolute;bottom:-70px;width:200px;height:270px;border:8px solid #fff;border-radius:18px;background:center/cover;box-shadow:0 30px 40px -20px #000}.auth-pile i:nth-child(1){left:0;background-image:url(img/haldi2.webp);transform:rotate(-10deg)}.auth-pile i:nth-child(2){left:270px;background-image:url(img/mehndi2.webp);transform:rotate(9deg)}.auth-pile i:nth-child(3){left:135px;bottom:-40px;background-image:url(img/wed1.webp);transform:rotate(-2deg)}
+.auth-box h1{font:800 38px/1 Anek,Figtree,sans-serif;letter-spacing:-.03em}
+@media(max-height:820px){.auth-pile{display:none}}
+@media(max-width:900px){.auth-pile,.auth-hero ul{display:none}.auth-hero{min-height:0;gap:26px}.auth-hero h2{font-size:42px}}
+dialog label+input,dialog .copybox input{margin-top:0}.copybox{align-items:center}

@@ -237,6 +237,20 @@ function db(): PDO {
         }
         $pdo->exec("INSERT OR REPLACE INTO settings (k, v) VALUES ('yearly_plan_v1', '1')");
     }
+    // Plan reminders and deleting files some days after a plan ends (lib/jobs.php)
+    foreach (['ALTER TABLE users ADD COLUMN purge_at INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE users ADD COLUMN purged_at INTEGER NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN notice TEXT NOT NULL DEFAULT ''"] as $sql) {
+        try { $pdo->exec($sql); } catch (Throwable $e) {}
+    }
+    // One time: new accounts get 14 free days (admin can change it in Settings)
+    if (!$pdo->query("SELECT 1 FROM settings WHERE k = 'trial14_v1'")->fetchColumn()) {
+        $pdo->exec("INSERT OR REPLACE INTO settings (k, v) VALUES ('trial_days', '14'), ('trial14_v1', '1')");
+    }
+    // Admin protection (lib/security.php)
+    foreach (["ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN totp_on INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN backup_codes TEXT NOT NULL DEFAULT ''", "ALTER TABLE login_fails ADD COLUMN who TEXT NOT NULL DEFAULT ''"] as $sql) {
+        try { $pdo->exec($sql); } catch (Throwable $e) {}
+    }
+    $pdo->exec('CREATE TABLE IF NOT EXISTS signups (ip TEXT NOT NULL, at INTEGER NOT NULL)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, ip TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL)');
     return $pdo;
 }
 
@@ -302,6 +316,8 @@ function setup_open(): bool {
     if (setting('setup_reset') !== $mark) { set_setting('setup_reset', $mark); set_setting('setup_code', ''); }   // never reuse an old code
     return true;
 }
+
+function site_name(): string { return setting('site_name', 'Studio Gallery'); }
 
 function admin_exists(): bool {
     return (bool)db()->query("SELECT 1 FROM users WHERE role = 'admin' LIMIT 1")->fetchColumn();
@@ -398,6 +414,8 @@ function start_session(): void {
     if (session_status() === PHP_SESSION_ACTIVE) return;
     session_save_path(sg_data_dir() . '/sessions');
     ini_set('session.gc_maxlifetime', (string)(30 * 86400));
+    ini_set('session.use_strict_mode', '1');     // only session numbers made by us
+    ini_set('session.use_only_cookies', '1');
     session_name('sg_sess');
     session_set_cookie_params(['lifetime' => 30 * 86400, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
@@ -412,8 +430,14 @@ function check_csrf(): void {
 function sign_in(int $id): void {
     session_regenerate_id(true);
     $_SESSION['uid'] = $id;
+    $_SESSION['seen'] = time();
     unset($_SESSION['pw']);
 }
+
+const ADMIN_IDLE = 86400;   // the admin is logged out after a day without use
+
+/** Changes with the password and the authenticator, so changing either one logs out every other device. */
+function login_mark(array $u): string { return substr(hash('sha256', $u['pass_hash'] . ((int)$u['totp_on'] === 1 ? '|' . $u['totp_secret'] : '')), 0, 20); }
 
 function current_user(): ?array {
     static $u = false;
@@ -423,8 +447,11 @@ function current_user(): ?array {
         $st = db()->prepare('SELECT * FROM users WHERE id = ?');
         $st->execute([(int)$_SESSION['uid']]);
         $row = $st->fetch();
-        // A changed password logs out every other phone and computer
-        $mark = $row ? substr(hash('sha256', $row['pass_hash']), 0, 20) : '';
+        $mark = $row ? login_mark($row) : '';
+        if ($row && $row['role'] === 'admin') {
+            if (time() - (int)($_SESSION['seen'] ?? time()) > ADMIN_IDLE) { unset($_SESSION['uid'], $_SESSION['pw']); return null; }
+            $_SESSION['seen'] = time();
+        }
         if ($row && $row['status'] === 'active' && hash_equals((string)($_SESSION['pw'] ?? $mark), $mark)) { $u = $row; $_SESSION['pw'] = $mark; }
     }
     return $u;
@@ -467,33 +494,35 @@ function public_user(array $u): array {
         'id' => (int)$u['id'], 'name' => $u['name'], 'email' => $u['email'], 'phone' => $u['phone'], 'role' => $u['role'],
         'studio' => ['name' => $u['studio_name'], 'phone' => $u['studio_phone'], 'insta' => $u['studio_insta'], 'logo' => $u['studio_logo'] !== '' ? substr(md5($u['studio_logo']), 0, 8) : '', 'poster' => $u['studio_poster'] !== '' ? substr(md5($u['studio_poster']), 0, 8) : '', 'enquiry_on' => (int)$u['enquiry_on'] === 1, 'show_email' => (int)$u['show_email'] === 1, 'show_phone' => (int)$u['show_phone'] === 1],
         'new_enquiries' => (int)db()->query('SELECT COUNT(*) FROM enquiries WHERE seen = 0 AND user_id = ' . (int)$u['id'])->fetchColumn(),
-        'plan_active' => plan_active($u), 'plan_expires_at' => (int)$u['plan_expires_at'],
+        'plan_active' => plan_active($u), 'plan_expires_at' => (int)$u['plan_expires_at'], 'purge_at' => (int)$u['purge_at'], 'trial' => !$u['plan_id'],
         'plan_name' => $u['plan_id'] ? (string)db()->query('SELECT name FROM plans WHERE id = ' . (int)$u['plan_id'])->fetchColumn() : '',
     ];
 }
 
-function too_many_fails(): bool {
+/** 10 wrong tries from one connection, or 30 for one account from anywhere, stop logins for 15 minutes. */
+function too_many_fails(string $who = ''): bool {
     db()->prepare('DELETE FROM login_fails WHERE at < ?')->execute([time() - 900]);
-    $st = db()->prepare('SELECT COUNT(*) FROM login_fails WHERE ip = ?');
-    $st->execute([client_ip()]);
-    return (int)$st->fetchColumn() >= 10;
+    $st = db()->prepare("SELECT SUM(CASE WHEN ip = ? THEN 1 ELSE 0 END) AS a, SUM(CASE WHEN who = ? AND who != '' THEN 1 ELSE 0 END) AS b FROM login_fails");
+    $st->execute([client_ip(), $who]);
+    $r = $st->fetch();
+    return (int)$r['a'] >= 10 || (int)$r['b'] >= 30;
 }
 
-function note_fail(): void {
-    db()->prepare('INSERT INTO login_fails (ip, at) VALUES (?, ?)')->execute([client_ip(), time()]);
+function note_fail(string $who = ''): void {
+    db()->prepare('INSERT INTO login_fails (ip, at, who) VALUES (?, ?, ?)')->execute([client_ip(), time(), $who]);
 }
 
 function random_token(int $bytes = 12): string {
     return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '=');
 }
 
-/** Adds $days to the user's plan (from today, or from the current expiry if still active). */
-function extend_plan(int $userId, int $days, ?int $planId = null): int {
+/** Adds $days to the user's plan (from the current expiry if still active, otherwise from today; $fromToday drops what was left). */
+function extend_plan(int $userId, int $days, ?int $planId = null, bool $fromToday = false): int {
     $st = db()->prepare('SELECT plan_expires_at FROM users WHERE id = ?');
     $st->execute([$userId]);
-    $cur = (int)$st->fetchColumn();
+    $cur = $fromToday ? 0 : (int)$st->fetchColumn();
     $new = max(time(), $cur) + $days * 86400;
-    if ($planId) db()->prepare('UPDATE users SET plan_expires_at = ?, plan_id = ? WHERE id = ?')->execute([$new, $planId, $userId]);
-    else db()->prepare('UPDATE users SET plan_expires_at = ? WHERE id = ?')->execute([$new, $userId]);
+    if ($planId) db()->prepare('UPDATE users SET plan_expires_at = ?, plan_id = ?, purge_at = 0 WHERE id = ?')->execute([$new, $planId, $userId]);
+    else db()->prepare('UPDATE users SET plan_expires_at = ?, purge_at = 0 WHERE id = ?')->execute([$new, $userId]);
     return $new;
 }

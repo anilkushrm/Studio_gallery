@@ -1,4 +1,4 @@
-// Admin Panel (admin.html). Tabs: #overview #users #plans #payments #settings
+// Admin Panel (admin.html). Tabs: #overview #users #plans #payments #websites #security #settings
 (() => {
   const { api, esc, n, toast, modal } = SG;
   const $app = document.getElementById('app');
@@ -30,6 +30,7 @@
       else if (tab === 'plans') await renderPlans();
       else if (tab === 'payments') await renderPayments();
       else if (tab === 'websites') await renderSites();
+      else if (tab === 'security') await renderSecurity();
       else if (tab === 'settings') await renderSettings();
       else await renderOverview();
     } catch (e) {
@@ -42,7 +43,7 @@
     SG.footer(site, true);
     const t = (k, l) => ['#' + k, l, tab === k];
     $app.innerHTML = SG.header({ site: site.name, home: './', user: me, chip: '<span class="chip gray hide-sm">Admin</span>',
-      links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('websites', 'Websites'), t('settings', 'Settings')],
+      links: [t('overview', 'Overview'), t('users', 'Users'), t('plans', 'Plans'), t('payments', 'Payments'), t('websites', 'Websites'), t('security', 'Security'), t('settings', 'Settings')],
       menu: [['app#/dashboard', 'My galleries'], ['./', 'Open website']] }) + `<main class="wrap">${body}</main>`;
     document.getElementById('logout').onclick = async () => { await api('logout', {}); location.href = location.pathname; };
   }
@@ -74,11 +75,11 @@
         <label>Password</label><input name="password" type="password" required autocomplete="current-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
         <button class="btn pri block">Log in →</button></form>
         ${site.mail_ready ? '<p class="note"><a href="#" id="forgot">Forgot password?</a></p>' : ''}
-        <details style="margin-top:16px"><summary>${site.mail_ready ? 'Email not working?' : 'Forgot admin password?'}</summary><ol style="margin:10px 0 0 18px;line-height:1.7"><li>Open Hostinger hPanel → File Manager.</li><li>In the folder that has <b>admin.html</b>, make an empty file named <b>RESET_ADMIN.txt</b>.</li><li>Reload this page. It will ask for a code and your new email and password.</li></ol></details></section></main>`;
+        <details style="margin-top:16px"><summary>${site.mail_ready ? 'Email not working?' : 'Forgot admin password?'}</summary><ol style="margin:10px 0 0 18px;line-height:1.7"><li>Open Hostinger hPanel → File Manager.</li><li>In the folder that has <b>admin.html</b>, make an empty file named <b>RESET_ADMIN.txt</b>.</li><li>Reload this page. It will ask for a code and your new email and password. Google Authenticator is turned off too, so this also works if the phone is lost.</li></ol></details></section></main>`;
     const f = document.getElementById('f');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
-      try { await SG.busy(f.querySelector('button'), () => api('login', SG.formData(f))); boot(); }
+      try { const j = await SG.busy(f.querySelector('button'), () => api('login', SG.formData(f))); if (j.need_code) SG.loginCode(boot); else boot(); }
       catch (err) { document.getElementById('err').innerHTML = `<div class="flash err">${esc(err.message)}</div>`; }
     });
     const fg = document.getElementById('forgot');
@@ -90,6 +91,7 @@
     const j = await api('admin_stats');
     const s = j.stats; site = j.site;
     const warn = [];
+    if (!j.totp_on) warn.push('<b>Anyone who knows your password can open this admin panel.</b> Add Google Authenticator, it takes 2 minutes. <a href="#security">Turn it on →</a>');
     if (!site.smug_connected) warn.push('Storage (SmugMug) is not connected — users cannot upload. <a href="#settings">Connect now →</a>');
     if (s.pending_payments > 0) warn.push(`<b>${n(s.pending_payments)} UPI payment${s.pending_payments > 1 ? 's' : ''} waiting for your approval.</b> <a href="#payments">Check &amp; approve →</a>`);
     if (site.pay_mode === 'manual' && !site.manual_ready) warn.push('Payment is in <b>Manual (UPI scanner)</b> mode but no UPI QR / UPI ID is added — users cannot pay. <a href="#settings">Add UPI scanner →</a>');
@@ -106,6 +108,10 @@
         <div class="stat"><span>Galleries / files</span><b>${n(s.galleries)} / ${n(s.files)}</b></div>
         <div class="stat"><span>Storage used</span><b>${SG.bytes(s.bytes)}</b></div>
       </div>
+      ${j.purging.length ? `<section class="panel"><h4>🗑 Files to be deleted <span class="muted" style="font-weight:400">(plan ended ${j.keep_days} days ago or more; add days to a user to stop it)</span></h4><div class="tbl-wrap"><table class="tbl"><tbody>
+        ${j.purging.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="sub2">${esc(x.email)}</div></td><td>Ended ${SG.date(x.plan_expires_at)}</td><td><span class="chip sel">Deletes ${SG.date(x.purge_at)}</span></td>
+          <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan has ended. Your photos and videos will be deleted on ${SG.date(x.purge_at)}. Please recharge before then to keep them.`)}">WhatsApp</a>` : ''}</td></tr>`).join('')}
+        </tbody></table></div></section>` : ''}
       ${j.expiring.length ? `<section class="panel"><h4>⚠️ Plans ending in the next 5 days</h4><div class="tbl-wrap"><table class="tbl"><tbody>
         ${j.expiring.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="sub2">${esc(x.email)}</div></td><td>${esc(x.plan_name || 'Plan')}</td><td>Ends ${SG.date(x.plan_expires_at)}</td>
           <td class="r">${x.phone ? `<a class="btn sm gold" target="_blank" rel="noopener" href="${SG.waLink(x.phone, `Hello ${x.name}, your ${site.name} plan ends on ${SG.date(x.plan_expires_at)}. Please recharge to keep using the service. Recharge here: ${location.origin + location.pathname.replace(/admin(?=(\.html)?$)/, 'app')}#/plan`)}">Remind on WhatsApp</a>` : '<span class="muted">no mobile</span>'}</td></tr>`).join('')}
@@ -152,13 +158,13 @@
   let userSearch = '';
   async function renderUsers() {
     const j = await api('admin_users', { q: userSearch });
-    const now = j.now;
+    const now = j.now, planName = (u) => `<div class="sub2">${esc(u.plan_name || 'Free trial or days added by you')}</div>`;
     const status = (u) => {
       if (u.status === 'blocked') return '<span class="chip sel">Blocked</span>';
       if (u.role === 'admin') return '<span class="chip badge-admin">Admin</span>';
-      if (u.plan_expires_at > now && u.plan_expires_at - now <= 5 * 86400) return `<span class="chip wait">Ends in ${Math.max(1, Math.ceil((u.plan_expires_at - now) / 86400))} day(s) · ${SG.date(u.plan_expires_at)}</span>`;
-      if (u.plan_expires_at > now) return `<span class="chip ok">Active till ${SG.date(u.plan_expires_at)}</span>`;
-      if (u.plan_expires_at > 0) return `<span class="chip wait">Expired ${SG.date(u.plan_expires_at)}</span>`;
+      if (u.plan_expires_at > now && u.plan_expires_at - now <= 5 * 86400) return `<span class="chip wait">Ends in ${Math.max(1, Math.ceil((u.plan_expires_at - now) / 86400))} day(s) · ${SG.date(u.plan_expires_at)}</span>${planName(u)}`;
+      if (u.plan_expires_at > now) return `<span class="chip ok">Active till ${SG.date(u.plan_expires_at)}</span>${planName(u)}`;
+      if (u.plan_expires_at > 0) return `<span class="chip wait">Expired ${SG.date(u.plan_expires_at)}</span>${u.purge_at ? `<div class="sub2" style="color:var(--red)">Files delete ${SG.date(u.purge_at)}</div>` : u.purged_at ? `<div class="sub2">Files deleted ${SG.date(u.purged_at)}</div>` : ''}`;
       return '<span class="chip gray">No plan</span>';
     };
     shell('users', `<div class="top"><div><h1>Users</h1><p class="sub">${n(j.users.length)} accounts · who is using your website</p></div></div>
@@ -171,8 +177,7 @@
         <td>${n(u.galleries)} galler${u.galleries == 1 ? "y" : "ies"}<div class="sub2">${n(u.files)} files · ${SG.bytes(u.bytes)}</div></td>
         <td>${SG.rupees(u.paid_total)}</td>
         <td>${SG.date(u.created_at)}<div class="sub2">${u.last_login_at ? 'last ' + SG.dateTime(u.last_login_at) : ''}</div></td>
-        <td class="r"><div class="btnrow" style="flex-wrap:nowrap;justify-content:flex-end">${u.role === 'admin' ? '' : u.plan_expires_at > now
-          ? `<button class="btn sm danger" data-deact="${u.id}">Deactivate</button>` : `<button class="btn sm gold" data-act="${u.id}">Activate</button>`}
+        <td class="r"><div class="btnrow" style="flex-wrap:nowrap;justify-content:flex-end">${u.role === 'admin' ? '' : `<button class="btn sm gold" data-act="${u.id}">${u.plan_expires_at > now ? 'Add plan' : 'Activate'}</button>${u.plan_expires_at > now ? `<button class="btn sm danger" data-deact="${u.id}">Deactivate</button>` : ''}`}
           <button class="btn sm" data-u="${u.id}">Manage</button></div></td></tr>`).join('') || '<tr><td colspan="7" class="muted">No users found.</td></tr>'}
       </tbody></table></div>`);
     document.getElementById('sf').addEventListener('submit', (e) => { e.preventDefault(); userSearch = new FormData(e.target).get('q'); renderUsers(); });
@@ -182,7 +187,7 @@
   }
 
   async function deactivatePlan(u) {
-    if (!confirm(`Deactivate ${u.name}'s plan now?\n\nUploads and client links will stop. Their files are NOT deleted — activate again any time.`)) return;
+    if (!confirm(`Deactivate ${u.name}'s plan now?\n\nUploads and client links will stop.${site.keep_days && u.files > 0 ? ` Files are kept for ${site.keep_days} days and then deleted, unless you activate the plan again.` : ' Files are kept.'}`)) return;
     try { const r = await api('admin_user_action', { id: u.id, action: 'end_plan' }); toast(r.message); renderUsers(); } catch (err) { toast(err.message, true); }
   }
 
@@ -191,44 +196,52 @@
     const pl = (await api('admin_plans')).plans.filter((p) => p.active == 1);
     if (!pl.length) return toast('Add a plan first (Plans & Pricing).', true);
     const now = Date.now() / 1000;
-    modal(`<form><h3>Activate plan — ${esc(u.name)}</h3><p class="sub">${esc(u.email)}${u.plan_expires_at > now ? ' · active till ' + SG.date(u.plan_expires_at) + ' (days will be added)' : ''}</p>
+    modal(`<form><h3>Activate plan — ${esc(u.name)}</h3><p class="sub">${esc(u.email)}${u.plan_expires_at > now ? ' · active till ' + SG.date(u.plan_expires_at) : ''}</p>
       <label style="margin-top:12px">Plan</label>
       <div class="fopts">${pl.map((p, i) => `<label class="fopt"><input type="radio" name="plan" value="${p.id}" ${i === 0 ? 'checked' : ''}> <b>${esc(p.name)}</b> — ${SG.rupees(p.price_paise)} · ${n(p.days)} days</label>`).join('')}</div>
+      ${u.plan_expires_at > now ? `<label style="margin-top:12px">Start</label><div class="fopts"><label class="fopt"><input type="radio" name="start" value="add" checked> After the current plan (days are added)</label><label class="fopt"><input type="radio" name="start" value="today"> From today (the days left are dropped)</label></div>` : ''}
+      <p class="hint" id="till" style="margin-top:10px"></p>
       <label style="margin-top:12px">Amount received ₹ <span class="muted">(saved in Payments — leave empty for free)</span></label><input name="amount" type="number" min="0" step="1">
       <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn gold">Activate plan</button></div></form>`, (d) => {
       const f = d.querySelector('form');
-      const setAmt = () => { const p = pl.find((x) => x.id == f.plan.value); f.amount.value = p ? p.price_paise / 100 : ''; };
+      const till = () => { const p = pl.find((x) => x.id == f.plan.value); d.querySelector('#till').innerHTML = `New end date: <b>${SG.date((f.start && f.start.value === 'add' ? u.plan_expires_at : now) + p.days * 86400)}</b>`; };
+      const setAmt = () => { const p = pl.find((x) => x.id == f.plan.value); f.amount.value = p ? p.price_paise / 100 : ''; till(); };
+      f.querySelectorAll('[name=start]').forEach((r) => (r.onchange = till));
       f.querySelectorAll('[name=plan]').forEach((r) => r.onchange = setAmt); setAmt();
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
-          const r = await SG.busy(f.querySelector('.gold'), () => api('admin_user_action', { id: u.id, action: 'activate_plan', plan_id: f.plan.value, amount: f.amount.value }));
+          const r = await SG.busy(f.querySelector('.gold'), () => api('admin_user_action', { id: u.id, action: 'activate_plan', plan_id: f.plan.value, amount: f.amount.value, start: f.start ? f.start.value : 'add' }));
           d.close(); toast(r.message); renderUsers();
         } catch (err) { toast(err.message, true); }
       });
     });
   }
 
+  const day = (t) => new Date(t * 1000).toLocaleDateString('en-CA');   // 2026-12-31
   function manageUser(u, now) {
     const act = async (data, d) => {
       try { const r = await api('admin_user_action', { id: u.id, ...data }); return r; }
       catch (err) { toast(err.message, true); throw err; }
     };
     modal(`<h3>${esc(u.name)}</h3><p class="sub">${esc(u.email)} · ${esc(u.phone || 'no mobile')}</p>
-      <p style="margin-top:10px">Plan: <b>${u.plan_expires_at > now ? 'Active till ' + SG.date(u.plan_expires_at) : u.plan_expires_at ? 'Expired on ' + SG.date(u.plan_expires_at) : 'No plan'}</b></p>
+      <p style="margin-top:10px">Plan: <b>${u.plan_expires_at > now ? esc(u.plan_name ? u.plan_name + ', active till ' : 'Active till ') + SG.date(u.plan_expires_at) : u.plan_expires_at ? 'Expired on ' + SG.date(u.plan_expires_at) : 'No plan'}</b></p>
       <h4 style="margin-top:18px">Reset password</h4>
       <p class="hint">Leave empty to create a random password. Then send it to the user on WhatsApp.</p>
       <div class="copybox" style="margin-top:8px"><input id="np" placeholder="New password (optional)"><button class="btn sm" id="rp">Reset</button></div>
-      <h4 style="margin-top:18px">Extend plan manually</h4>
-      <p class="hint">Use this if the user paid you by cash / UPI directly.</p>
+      <h4 style="margin-top:18px">Add some days</h4>
+      <p class="hint">For a gift or a few extra days. For a monthly or yearly plan use “${u.plan_expires_at > now ? 'Add plan' : 'Activate plan'}” below.</p>
       <div class="copybox" style="margin-top:8px"><input id="days" type="number" min="1" value="30" style="max-width:100px"><span style="align-self:center">days</span>
         <input id="amt" type="number" min="0" placeholder="Amount ₹ (optional)" style="max-width:170px"><button class="btn sm" id="ext">Add days</button></div>
+      ${u.role === 'admin' ? '' : `<h4 style="margin-top:18px">Change the end date</h4>
+      <p class="hint">The plan works until the end of this day. Choose an earlier or a later date.</p>
+      <div class="copybox" style="margin-top:8px"><input id="ed" type="date" style="max-width:190px" value="${day(Math.max(now, u.plan_expires_at))}" min="${day(now)}"><button class="btn sm" id="edb">Save date</button></div>`}
       <h4 style="margin-top:18px">Edit details</h4>
       <div class="form-grid"><div><label>Name</label><input id="en" value="${esc(u.name)}"></div><div><label>Mobile</label><input id="eph" value="${esc(u.phone)}"></div>
         <div class="full"><label>Email (login)</label><input id="ee" value="${esc(u.email)}"></div></div>
       <div class="row-end" style="justify-content:space-between;flex-wrap:wrap">
         <div class="btnrow">${u.role !== 'admin' ? (u.status === 'blocked' ? '<button class="btn sm" id="ub">Unblock</button>' : '<button class="btn sm danger-outline" id="bl">Block user</button>') : ''}
-          ${u.role !== 'admin' ? (u.plan_expires_at > now ? '<button class="btn sm danger" id="endp">Deactivate plan</button>' : '<button class="btn sm gold" id="actp">Activate plan</button>') : ''}
+          ${u.role !== 'admin' ? (u.plan_expires_at > now ? '<button class="btn sm gold" id="actp">Add plan</button><button class="btn sm danger" id="endp">Deactivate plan</button>' : '<button class="btn sm gold" id="actp">Activate plan</button>') : ''}
           ${u.role !== 'admin' ? '<button class="btn sm danger" id="delu">🗑 Delete user</button>' : ''}</div>
         <div class="btnrow"><button class="btn" data-close>Close</button><button class="btn pri" id="sv">Save details</button></div></div>`, (d) => {
       const $ = (id) => d.querySelector('#' + id);
@@ -241,6 +254,7 @@
           <button class="btn" id="cpy">Copy message</button><button class="btn pri" data-close>Done</button></div>`, (d2) => { d2.querySelector('#cpy').onclick = () => SG.copy(msg); });
       };
       $('ext').onclick = async () => { const r = await act({ action: 'extend', days: $('days').value, amount: $('amt').value, record_payment: $('amt').value ? 1 : 0 }); toast(r.message); d.close(); renderUsers(); };
+      if ($('edb')) $('edb').onclick = async () => { const r = await act({ action: 'set_end', date: $('ed').value }); toast(r.message); d.close(); renderUsers(); };
       $('sv').onclick = async () => { const r = await act({ action: 'edit', name: $('en').value, phone: $('eph').value, email: $('ee').value, password: $('np').value }); toast(r.message); d.close(); renderUsers(); };
       if ($('bl')) $('bl').onclick = async () => { if (!confirm('Block this user? They will not be able to log in.')) return; const r = await act({ action: 'block' }); toast(r.message); d.close(); renderUsers(); };
       if ($('ub')) $('ub').onclick = async () => { const r = await act({ action: 'unblock' }); toast(r.message); d.close(); renderUsers(); };
@@ -275,7 +289,7 @@
   // ------------------------------------------------------------------ plans
   async function renderPlans() {
     const j = await api('admin_plans');
-    shell('plans', `<div class="top"><div><h1>Plans &amp; Pricing</h1><p class="sub">Users see active plans on their Plan page. Set an <b>original price</b> (shown crossed out) and the <b>offer price</b> users pay — change them any time.</p></div>
+    shell('plans', `<div class="top"><div><h1>Plans &amp; Pricing</h1><p class="sub">Users see active plans on their Plan page. Change the price or the % offer any time. The website and the Plan page show it at once. Plans already bought do not change.</p></div>
       <button class="btn pri" id="add">＋ Add plan</button></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Plan</th><th>Price users pay</th><th>Duration</th><th>Storage</th><th>Status</th><th></th></tr></thead><tbody>
       ${j.plans.map((p) => `<tr><td><b>${esc(p.name)}</b><div class="sub2">${esc(p.description)}</div></td><td><b>${SG.rupees(p.price_paise)}</b>${+p.mrp_paise > +p.price_paise ? ` <s class="muted">${SG.rupees(p.mrp_paise)}</s> <span class="chip ok">${Math.round((1 - p.price_paise / p.mrp_paise) * 100)}% OFF</span>` : ''}${p.offer_label ? `<div class="sub2">${esc(p.offer_label)}</div>` : ''}</td><td>${n(p.days)} days</td>
@@ -292,6 +306,7 @@
         <div class="full"><label>Plan name</label><input name="name" required maxlength="60" value="${esc(p.name)}" placeholder="e.g. Unlimited Monthly"></div>
         <div><label>Original price (₹) <span class="muted">— shown crossed out</span></label><input name="mrp" type="number" min="0" step="1" value="${+p.mrp_paise ? p.mrp_paise / 100 : ''}" placeholder="e.g. 799 (leave empty for no offer)"></div>
         <div><label>Offer / final price (₹) <span class="muted">— user pays this</span></label><input name="price" type="number" min="1" step="1" required value="${p.price_paise / 100}"></div>
+        <div><label>Offer <span class="muted">— % off</span></label><input name="off" type="number" min="0" max="99" step="1" placeholder="0"><p class="hint">Type the % and the final price is worked out from the original price. 0 = no offer.</p></div>
         <div class="full"><p class="hint" id="offPrev"></p></div>
         <div class="full"><label>Offer label (optional)</label><input name="offer_label" maxlength="40" value="${esc(p.offer_label || '')}" placeholder="e.g. Launch offer · Diwali offer"></div>
         <div><label>Duration (days)</label><input name="days" type="number" min="1" required value="${p.days}"><p class="hint">30 = 1 month, 365 = 1 year</p></div>
@@ -307,7 +322,14 @@
         el.innerHTML = m > pr && pr > 0 ? `Users will see: <s>₹${m.toLocaleString('en-IN')}</s> <b>₹${pr.toLocaleString('en-IN')}</b> · <b style="color:var(--green)">${Math.round((1 - pr / m) * 100)}% OFF</b>`
           : pr > 0 ? `Users will see: <b>₹${pr.toLocaleString('en-IN')}</b> (no offer — original price empty or not higher)` : '';
       };
-      f.mrp.addEventListener('input', prev); f.price.addEventListener('input', prev); prev();
+      const pct = () => { const m = +f.mrp.value, pr = +f.price.value; f.off.value = m > pr && pr > 0 ? Math.round((1 - pr / m) * 100) : ''; };
+      f.off.addEventListener('input', () => {
+        const o = Math.max(0, Math.min(99, Math.round(+f.off.value || 0)));
+        if (!+f.mrp.value) f.mrp.value = f.price.value;          // no original price yet: today's price becomes it
+        if (+f.mrp.value) f.price.value = Math.max(1, Math.round(+f.mrp.value * (1 - o / 100)));
+        prev();
+      });
+      f.mrp.addEventListener('input', () => { pct(); prev(); }); f.price.addEventListener('input', () => { pct(); prev(); }); pct(); prev();
       f.addEventListener('submit', async (e) => {
         e.preventDefault();
         const data = { ...SG.formData(f), id: p.id || 0, active: f.active.checked ? 1 : 0 };
@@ -367,6 +389,75 @@
     });
   }
 
+  // ------------------------------------------------------------------ security
+  async function renderSecurity(j) {
+    j = j || await api('admin_security');
+    shell('security', `<h1>Security</h1><p class="sub">Protect this admin panel</p>
+      <section class="panel"><h4>Google Authenticator</h4>
+        <p style="margin-bottom:10px">${j.totp_on ? '<span class="chip ok"><span class="dot"></span>On</span>' : '<span class="chip wait"><span class="dot"></span>Off</span>'}</p>
+        <p class="sub">${j.totp_on ? `Login needs your password and the 6-digit code from your phone. ${n(j.backup_left)} backup code${j.backup_left === 1 ? '' : 's'} left.` : 'After the password, login will also ask for a 6-digit code from your phone. Someone who knows only the password cannot get in.'}</p>
+        <div class="btnrow" style="margin-top:14px">${j.totp_on ? '<button class="btn sm" id="bk">New backup codes</button><button class="btn sm danger-outline" id="off">Turn off</button>' : '<button class="btn pri" id="on">Turn on</button>'}</div></section>
+      <section class="panel"><h4>Admin password</h4><form id="cp" class="form-grid">
+        <div class="full"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div>
+        <div><label>New password</label><input type="password" name="new" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters"></div>
+        <div><label>New password again</label><input type="password" name="new2" required minlength="8" autocomplete="new-password"></div>
+        <div class="full"><label class="showpw"><input type="checkbox" data-showpw> Show password</label><p class="hint">Changing it logs out every other phone and computer.</p></div>
+        <div class="full"><button class="btn">Change password</button></div></form></section>
+      <section class="panel"><h4>Recent activity</h4><p class="sub">Every admin login also sends an email to ${esc(j.email)}.</p><div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Time</th><th>What</th><th>Details</th><th>Who</th></tr></thead><tbody>
+        ${j.log.map((x) => `<tr><td>${SG.dateTime(x.at)}</td><td>${/^Wrong/.test(x.what) ? `<span class="chip sel">${esc(x.what)}</span>` : esc(x.what)}</td><td class="sub2 wrapt">${esc(x.detail)}</td><td class="sub2">${esc(x.who)}<br>${esc(x.ip)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>'}
+      </tbody></table></div></section>`);
+    const cp = document.getElementById('cp');
+    cp.addEventListener('submit', async (e) => {
+      e.preventDefault(); const d = SG.formData(cp);
+      if (d.new !== d.new2) return toast('Both new passwords are not the same.', true);
+      try { const r = await SG.busy(cp.querySelector('.btn'), () => api('change_password', d)); toast(r.message); renderSecurity(); } catch (err) { toast(err.message, true); }
+    });
+    const on = document.getElementById('on'), off = document.getElementById('off'), bk = document.getElementById('bk');
+    if (on) on.onclick = turnOn;
+    if (off) off.onclick = () => askBoth('Turn off Google Authenticator?', 'After this, only the password protects the admin panel.', 'Turn off', 'totp_disable', () => toast('Google Authenticator is off'));
+    if (bk) bk.onclick = () => askBoth('New backup codes', 'The old backup codes stop working.', 'Make new codes', 'backup_codes', (r) => showCodes(r.codes));
+  }
+
+  async function turnOn() {
+    let s, img;
+    try { s = await api('totp_start', {}); img = await SG.qrImage(s.uri); } catch (e) { return toast(e.message, true); }
+    modal(`<h3>Turn on Google Authenticator</h3><ol class="steps" style="margin-top:12px">
+        <li>Install <b>Google Authenticator</b> on your phone from the Play Store or App Store.</li>
+        <li>In the app press <b>+</b>, then <b>Scan a QR code</b>, and scan this:</li></ol>
+      <img src="${img}" alt="QR code for Google Authenticator" style="display:block;width:210px;margin:10px auto;border:1px solid var(--line);border-radius:12px">
+      <details><summary>Cannot scan? Type this key in the app</summary><div class="pwbox" style="font-size:15px;overflow-wrap:anywhere">${esc(s.secret.replace(/(.{4})/g, '$1 ').trim())}</div></details>
+      <div class="fe"></div><form><label for="tC">6-digit code shown in the app</label><input id="tC" name="code" class="otp" required inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000">
+        <label for="tP">Your admin password</label><input id="tP" name="password" type="password" required autocomplete="current-password">
+        <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">Turn on</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      f.onsubmit = async (e) => {
+        e.preventDefault(); d.querySelector('.fe').innerHTML = '';
+        try { const r = await SG.busy(f.querySelector('.pri'), () => api('totp_enable', SG.formData(f))); d.close(); renderSecurity(r); showCodes(r.codes, true); }
+        catch (x) { d.querySelector('.fe').innerHTML = `<div class="flash err">${esc(x.message)}</div>`; }
+      };
+    });
+  }
+
+  function askBoth(title, text, label, route, done) {
+    modal(`<h3>${title}</h3><p class="sub">${text}</p><div class="fe"></div><form><label for="aP">Your admin password</label><input id="aP" name="password" type="password" required autocomplete="current-password">
+      <label for="aC">Code from the app, or a backup code</label><input id="aC" name="code" required autocomplete="one-time-code" maxlength="12">
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn pri">${label}</button></div></form>`, (d) => {
+      const f = d.querySelector('form');
+      f.onsubmit = async (e) => {
+        e.preventDefault(); d.querySelector('.fe').innerHTML = '';
+        try { const r = await SG.busy(f.querySelector('.pri'), () => api(route, SG.formData(f))); d.close(); renderSecurity(r); done(r); }
+        catch (x) { d.querySelector('.fe').innerHTML = `<div class="flash err">${esc(x.message)}</div>`; }
+      };
+    });
+  }
+
+  function showCodes(codes, first) {
+    const txt = `${site.name} admin backup codes\nEach code works once.\n\n${codes.join('\n')}\n`;
+    modal(`<h3>${first ? 'Google Authenticator is on ✓' : 'New backup codes'}</h3><p class="sub">Save these 8 codes now. If your phone is lost, one code lets you log in. They are shown only once.</p>
+      <div class="pwbox" style="font-size:16px;columns:2;line-height:2">${codes.map((c) => `<div>${esc(c)}</div>`).join('')}</div>
+      <div class="row-end"><button class="btn" id="cc">Copy</button><a class="btn" download="${esc(site.name)} backup codes.txt" href="data:text/plain;charset=utf-8,${encodeURIComponent(txt)}">Download</a><button class="btn pri" data-close>I saved them</button></div>`, (d) => { d.querySelector('#cc').onclick = () => SG.copy(txt); });
+  }
+
   // ------------------------------------------------------------------ settings
   async function renderSettings() {
     const j = await api('admin_settings');
@@ -376,6 +467,7 @@
       <section class="panel"><h4>Website</h4><div class="form-grid">
         <div><label>Website name</label><input name="site_name" maxlength="60" value="${esc(s.site_name || 'Studio Gallery')}"></div>
         <div><label>Free trial for new users (days)</label><input name="trial_days" type="number" min="0" max="365" value="${esc(s.trial_days)}"><p class="hint">0 = no free trial, users must pay first</p></div>
+        <div><label>Delete files after a plan ends (days)</label><input name="keep_days" type="number" min="0" max="365" value="${esc(s.keep_days === '' ? 30 : s.keep_days)}"><p class="hint">Users get emails 7, 3 and 1 day before the plan ends and before deleting. 0 = never delete.</p></div>
       </div></section>
       <section class="panel"><h4>Support contact <span class="muted" style="font-weight:400">(shown on “Forgot password?”, Contact page and footer)</span></h4><div class="form-grid">
         <div><label>WhatsApp number</label><input name="support_whatsapp" value="${esc(s.support_whatsapp)}" placeholder="10-digit mobile"></div>
@@ -430,7 +522,7 @@
       <section class="panel"><h4>Payment gateway — Razorpay</h4><div class="form-grid">
         <div><label>Key ID</label><input name="rz_key_id" value="${esc(s.rz_key_id)}" placeholder="rzp_live_... or rzp_test_..." autocomplete="off"></div>
         <div><label>Key Secret</label><input name="rz_key_secret" type="password" placeholder="${s.rz_key_secret_set ? '•••••••• saved (leave empty to keep)' : 'Paste secret'}" autocomplete="new-password"></div>
-        <div><label>Webhook Secret (recommended)</label><input name="rz_webhook_secret" value="${esc(s.rz_webhook_secret)}" autocomplete="off"></div>
+        <div><label>Webhook Secret (recommended)</label><input name="rz_webhook_secret" type="password" placeholder="${s.rz_webhook_secret_set ? '•••••••• saved (leave empty to keep)' : 'Make one in Razorpay and paste it here too'}" autocomplete="new-password"></div>
         <div><label>Webhook URL (paste in Razorpay)</label><div class="copybox"><input readonly value="${esc(j.webhook_url)}"><button type="button" class="btn sm" id="cwh">Copy</button></div>
           <p class="hint">Razorpay Dashboard → Webhooks → Add → event <b>order.paid</b></p></div>
       </div>

@@ -15,17 +15,25 @@ ErrorDocument 404 /404.php
   RewriteRule ^ %1 [R=301,L]
   RewriteRule ^(app|admin|share)$ $1.html [L]
   RewriteRule ^(pricing|about|contact|terms|privacy|refund|shipping)$ $1.php [L]
+  # Program files are never opened directly
+  RewriteRule ^lib(/|$) - [F,L]
   RewriteRule ^sitemap\.xml$ sitemap.php [L]
   # Photographers' websites: /s/verma-films
   RewriteRule ^s/([A-Za-z0-9-]+)/?$ studio.php?s=$1 [L]
 </IfModule>
 # robots.txt must stay readable for search engines; every other .txt stays blocked
-<FilesMatch "^(?!robots\.txt$).*\.(sqlite|txt|part|log)$">
+<FilesMatch "^(?!robots\.txt$).*\.(sqlite|sql|env|bak|old|txt|part|log)$">
   Require all denied
   Deny from all
 </FilesMatch>
 # Always check for a newer version of pages, scripts and styles (so updates show at once)
 <IfModule mod_headers.c>
+  # Other websites cannot show our pages inside theirs, and browsers always use the secure address
+  Header set X-Frame-Options "SAMEORIGIN"
+  Header set X-Content-Type-Options "nosniff"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+  Header set Permissions-Policy "geolocation=(), microphone=()"
+  Header set Strict-Transport-Security "max-age=15552000"
   <FilesMatch "\.(html|js|css)$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>

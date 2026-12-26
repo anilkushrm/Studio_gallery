@@ -41,7 +41,7 @@
   function nav(active) {
     const u = state.user;
     const planChip = u.role === 'admin' ? '<span class="chip gray hide-sm">Admin</span>'
-      : u.plan_active ? `<a href="#/plan" class="chip ok hide-sm"><span class="dot"></span>Plan active till ${SG.date(u.plan_expires_at)}</a>`
+      : u.plan_active ? `<a href="#/plan" class="chip ok hide-sm"><span class="dot"></span>${u.trial ? 'Free trial' : 'Plan active'} till ${SG.date(u.plan_expires_at)}</a>`
       : u.plan_expires_at ? '<a href="#/plan" class="chip sel hide-sm"><span class="dot"></span>Plan expired · Recharge</a>'
       : '<a href="#/plan" class="chip wait hide-sm"><span class="dot"></span>No active plan · Buy now</a>';
     SG.footer(state.site, true);
@@ -56,12 +56,19 @@
     if (u.role === 'admin' || !u.plan_expires_at) return null;
     return Math.ceil((u.plan_expires_at - Date.now() / 1000) / 86400);
   }
+  // What happens to the files when a plan ends, in one sentence
+  function keepLine() {
+    const u = state.user, k = state.site.keep_days;
+    if (u.purge_at) return `Your photos and videos will be <b>permanently deleted on ${SG.date(u.purge_at)}</b>. Recharge before then to keep them.`;
+    return k ? `If it ends, your files are kept for ${k} days and then deleted.` : '';
+  }
   function expiryBanner() {
     const left = planDaysLeft(), u = state.user;
-    if (left === null || left > 5) return '';
+    if (left === null || left > 7) return '';
+    const what = u.trial ? 'free trial' : 'plan';
     const msg = u.plan_active
-      ? `<b>⚠️ Your plan ends ${left <= 1 ? 'within a day' : 'in ' + left + ' days'} (${SG.date(u.plan_expires_at)}).</b> <span>Recharge now, otherwise your data will be deleted.</span>`
-      : `<b>⛔ Your plan expired on ${SG.date(u.plan_expires_at)}.</b> <span>Service is stopped — uploads and client links are paused. Recharge now, otherwise your data will be deleted.</span>`;
+      ? `<b>⚠️ Your ${what} ends ${left <= 1 ? 'within a day' : 'in ' + left + ' days'} (${SG.date(u.plan_expires_at)}).</b> <span>Recharge so your client links keep working. ${keepLine()}</span>`
+      : `<b>⛔ Your ${what} ended on ${SG.date(u.plan_expires_at)}.</b> <span>Uploads and client links are paused. ${keepLine() || 'Recharge to start again.'}</span>`;
     return `<div class="expbar ${u.plan_active ? '' : 'over'}"><div class="wrap">${msg}<a class="btn sm gold" href="#/plan">Recharge now →</a></div></div>`;
   }
   function bindNav() {
@@ -81,12 +88,13 @@
     SG.footer(state.site, false);
     $app.innerHTML = `<div class="auth">
       <div class="auth-hero"><a class="logo light" href="./"><i></i>${esc(state.site.name)}</a>
-        <div><h2>Your photos &amp; videos, safely stored and easy to share.</h2>
-        <p>Unlimited cloud storage. Download any time, and let your clients view, select and download their photos online.</p>
-        <div class="feat"><span>☁ Unlimited storage</span><span>⬇ Download</span><span>♥ Client selection</span></div></div></div>
+        <div><h2>Every wedding, in <mark>one place</mark></h2>
+        <p>Unlimited storage made only for wedding studios. Keep every function, share one private link and get the album selection back.</p>
+        <ul><li>Unlimited photos and films</li><li>Private client links</li><li>Album selection on the phone</li></ul></div>
+        <div class="auth-pile" aria-hidden="true"><i></i><i></i><i></i></div></div>
       <div class="auth-side"><div class="auth-box">
         <h1>${reg ? 'Create your account' : 'Welcome back'}</h1>
-        <p class="sub">${reg ? 'Takes less than a minute.' : 'Log in with your email and password.'}</p>
+        <p class="sub">${reg ? `${state.site.trial_days ? `Free for ${state.site.trial_days} days. ` : ''}Takes less than a minute.` : 'Log in with your email and password.'}</p>
         <div class="seg"><a href="#/login" class="${reg ? '' : 'on'}">Log in</a><a href="#/register" class="${reg ? 'on' : ''}">Create account</a></div>
         <div id="err"></div>
         <form id="f">
@@ -94,8 +102,8 @@
           <label>Studio name</label><input name="studio_name" maxlength="60" placeholder="Shown to your clients" autocomplete="organization">
           <label>Mobile number</label><input name="phone" required inputmode="tel" maxlength="15" placeholder="10-digit mobile" autocomplete="tel">` : ''}
           <label>Email</label><input name="email" type="email" required placeholder="you@example.com" autocomplete="email">
-          <label>Password</label><input name="password" type="password" required minlength="6" placeholder="${reg ? 'At least 6 characters' : 'Your password'}" autocomplete="${reg ? 'new-password' : 'current-password'}">
-          ${reg ? '<label>Confirm password</label><input name="password2" type="password" required minlength="6" placeholder="Type password again" autocomplete="new-password">' : ''}
+          <label>Password</label><input name="password" type="password" required minlength="${reg ? 8 : 6}" placeholder="${reg ? 'At least 8 characters' : 'Your password'}" autocomplete="${reg ? 'new-password' : 'current-password'}">
+          ${reg ? '<label>Confirm password</label><input name="password2" type="password" required minlength="8" placeholder="Type password again" autocomplete="new-password">' : ''}
           <label class="showpw"><input type="checkbox" data-showpw> Show password</label>
           <button class="btn pri block">${reg ? 'Create account →' : 'Log in →'}</button>
         </form>
@@ -111,7 +119,8 @@
       const errBox = document.getElementById('err');
       if (reg && d.password !== d.password2) { errBox.innerHTML = '<div class="flash err">Both passwords are not the same.</div>'; return; }
       try {
-        await SG.busy(f.querySelector('button'), () => api(reg ? 'register' : 'login', d));
+        const j = await SG.busy(f.querySelector('button'), () => api(reg ? 'register' : 'login', d));
+        if (j.need_code) return SG.loginCode(async () => { await loadMe(); go('#/dashboard'); });
         await loadMe();
         go(reg && !state.user.plan_active ? '#/plan' : '#/dashboard');
       } catch (err) { errBox.innerHTML = `<div class="flash err">${esc(err.message)}</div>`; }
@@ -690,9 +699,9 @@
       <h1>Your plan</h1>
       <div class="planbar ${u.plan_active ? '' : 'expired'}" style="margin-top:16px">
         ${u.role === 'admin' ? '<b>You are the admin — no plan needed.</b>'
-          : u.plan_active && planDaysLeft() <= 5 ? `<b>⚠️ ${esc(u.plan_name || 'Plan')} ends on ${SG.date(u.plan_expires_at)}</b><span>Recharge now, otherwise your data will be deleted. Choose a plan below — new days are added to your current plan.</span>`
-          : u.plan_active ? `<b>✓ ${esc(u.plan_name || 'Plan')} active</b><span class="muted">till ${SG.date(u.plan_expires_at)}. Paying again adds more days.</span>`
-          : u.plan_expires_at ? `<b>⛔ Plan expired on ${SG.date(u.plan_expires_at)}</b><span>Service is stopped. Recharge now, otherwise your data will be deleted. Choose a plan below.</span>`
+          : u.plan_active && planDaysLeft() <= 7 ? `<b>⚠️ ${u.trial ? 'Free trial' : esc(u.plan_name || 'Plan')} ends on ${SG.date(u.plan_expires_at)}</b><span>Choose a plan below. New days are added to what is left. ${keepLine()}</span>`
+          : u.plan_active ? `<b>✓ ${u.trial ? 'Free trial' : esc(u.plan_name || 'Plan')} active</b><span class="muted">till ${SG.date(u.plan_expires_at)}. ${u.trial ? 'Choose a plan any time, the new days are added after the trial.' : 'Paying again adds more days.'}</span>`
+          : u.plan_expires_at ? `<b>⛔ ${u.trial ? 'Free trial' : 'Plan'} ended on ${SG.date(u.plan_expires_at)}</b><span>Uploads and client links are paused. ${keepLine() || 'Choose a plan below.'}</span>`
           : `<b>No active plan</b><span class="muted">Choose a plan below to upload.</span>`}
       </div>
       ${pending.length ? `<div class="flash ok" style="margin-top:14px">⏳ Your <b>${esc(pending[0].plan_name)}</b> request${pending[0].utr ? ` (UTR <b>${esc(pending[0].utr)}</b>)` : ''} is <b>waiting for admin approval</b>. Your plan will start as soon as it is approved.</div>` : ''}
@@ -802,8 +811,8 @@
         <div class="row-end"><button class="btn pri">Save profile</button></div></section></form>
       <section class="panel"><h4>Change password</h4><form id="cp">
         <label>Current password</label><input type="password" name="current" required autocomplete="current-password">
-        <label>New password</label><input type="password" name="new" required minlength="6" autocomplete="new-password">
-        <label>Confirm new password</label><input type="password" name="new2" required minlength="6" autocomplete="new-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
+        <label>New password</label><input type="password" name="new" required minlength="8" autocomplete="new-password">
+        <label>Confirm new password</label><input type="password" name="new2" required minlength="8" autocomplete="new-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
         <div class="row-end"><button class="btn pri">Change password</button></div></form></section></main>`;
     bindNav();
     const cp = document.getElementById('cp');
