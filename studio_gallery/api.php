@@ -280,7 +280,9 @@ function route_dashboard(): void {
     $u = require_user();
     $st = db()->prepare(GALLERY_STATS);
     $st->execute([$u['id']]);
-    out(['user' => public_user($u), 'galleries' => array_map('gallery_row', $st->fetchAll()), 'site' => site_info()]);
+    $e = db()->prepare('SELECT id, name, event, event_date FROM enquiries WHERE user_id = ? AND seen = 0 ORDER BY id DESC LIMIT 1');   // for the app's notification
+    $e->execute([$u['id']]);
+    out(['user' => public_user($u), 'galleries' => array_map('gallery_row', $st->fetchAll()), 'site' => site_info(), 'latest_enquiry' => $e->fetch() ?: null]);
 }
 
 function own_gallery(array $u, int $id): array {
@@ -695,14 +697,16 @@ function not_in_cloud_yet(array $m): void {
 
 const PLACEHOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#e9e3da"/><text x="150" y="155" font-family="sans-serif" font-size="16" fill="#8a8178" text-anchor="middle">Processing…</text></svg>';
 
+/** Small picture. With z=m a sharper one (about 600 px), for covers and phone screens. */
 function route_thumb(): void {
     $m = media_access();
     session_write_close();
-    $url = (string)$m['thumb_url'];
+    $mid = ($_GET['z'] ?? '') === 'm' && !(int)$m['is_video'];
+    $col = $mid ? 'mid_url' : 'thumb_url';
+    $url = (string)$m[$col];
     if ($url === '' && $m['image_uri'] !== '') {
-        $info = smug_image($m['image_uri']);
-        $url = (string)($info['ThumbnailUrl'] ?? '');
-        if ($url !== '') db()->prepare('UPDATE media SET thumb_url = ? WHERE id = ?')->execute([$url, $m['id']]);
+        $url = $mid ? smug_mid_url($m['image_uri']) : (string)((smug_image($m['image_uri']) ?? [])['ThumbnailUrl'] ?? '');
+        if ($url !== '') db()->prepare("UPDATE media SET $col = ? WHERE id = ?")->execute([$url, $m['id']]);
     }
     if ($url === '') { header('Content-Type: image/svg+xml'); header('Cache-Control: no-store'); exit(PLACEHOLDER_SVG); }
     header('Cache-Control: private, max-age=3600');
@@ -1161,6 +1165,50 @@ function route_admin_users(): void {
     out(['users' => $st->fetchAll(), 'now' => time()]);
 }
 
+/**
+ * Removes the account, all its galleries and every photo/video in SmugMug.
+ * Payment records stay (for the accounts), marked with the deleted user's name and email. Returns albums that failed.
+ */
+function delete_account(array $u, bool $force = false): array {
+    $id = (int)$u['id'];
+    $gs = db()->prepare('SELECT id, album_key FROM galleries WHERE user_id = ?');
+    $gs->execute([$id]);
+    $errors = [];
+    @set_time_limit(0);
+    foreach ($gs->fetchAll() as $g) {
+        if (!smug_connected()) { $errors[] = 'SmugMug is not connected. Admin: Settings → Connect SmugMug account.'; continue; }
+        try { smug_delete_album((string)$g['album_key']); db()->prepare('DELETE FROM galleries WHERE id = ?')->execute([$g['id']]); }
+        catch (Throwable $e) { $errors[] = $e->getMessage(); }
+    }
+    if ($errors && !$force) fail('Some galleries could not be removed from SmugMug, so the account was kept. (' . $errors[0] . ')', 502, 'SMUG_DELETE');
+    if ($errors) db()->prepare('DELETE FROM galleries WHERE user_id = ?')->execute([$id]);   // admin chose: remove from website anyway
+    $pdo = db();
+    $pdo->beginTransaction();
+    $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
+    $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0, studio_name = '', studio_phone = '', studio_insta = '', studio_logo = '', studio_poster = '' WHERE id = ?")
+        ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
+    $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
+    $pdo->commit();
+    site_wipe($id);
+    foreach (['studio_logo', 'studio_poster'] as $c) if ((string)$u[$c] !== '') @unlink(sg_data_dir() . '/' . $u[$c]);
+    return $errors;
+}
+
+/** The studio deletes its own account, from the app or My profile. */
+function route_account_delete(): void {
+    $u = require_user();
+    if ($u['role'] === 'admin') fail('The admin account cannot be deleted.');
+    if (str_in('confirm', 20) !== 'DELETE') fail('Type DELETE to confirm.');
+    if (too_many_fails($u['email'])) fail('Too many wrong attempts. Please wait 15 minutes.', 429);
+    if (!password_verify((string)(input()['password'] ?? ''), $u['pass_hash'])) { note_fail($u['email']); fail('Wrong password.'); }
+    delete_account($u);
+    audit('Account deleted by the user', $u['name'], $u['email']);
+    after_answer(fn() => send_mail($u['email'], 'Your ' . site_name() . ' account is deleted', "Hello {$u['name']},\n\nYour account and all its galleries, photos and videos are deleted, as you asked. This cannot be undone.\n\nPayment records are kept only as long as tax and accounting rules need them.\n\n" . site_name_line()));
+    $_SESSION = ['csrf' => bin2hex(random_bytes(16))];
+    session_regenerate_id(true);
+    out(['message' => 'Your account is deleted.']);
+}
+
 function route_admin_user_action(): void {
     $admin = require_admin();
     $id = int_in('id');
@@ -1227,30 +1275,10 @@ function route_admin_user_action(): void {
             $note('User unblocked');
             out(['message' => 'User unblocked.']);
         case 'delete':
-            // Removes the account, all its galleries and every photo/video in SmugMug.
-            // Payment records stay (for your accounts), marked with the deleted user's name and email.
             if ($u['role'] === 'admin') fail('The admin account cannot be deleted.');
             if (str_in('confirm', 20) !== 'DELETE') fail('Type DELETE to confirm.');
-            $gs = db()->prepare('SELECT id, album_key FROM galleries WHERE user_id = ?');
-            $gs->execute([$id]);
-            $errors = [];
-            foreach ($gs->fetchAll() as $g) {
-                if (!smug_connected()) { $errors[] = 'SmugMug is not connected. Admin: Settings → Connect SmugMug account.'; continue; }
-                try { smug_delete_album((string)$g['album_key']); db()->prepare('DELETE FROM galleries WHERE id = ?')->execute([$g['id']]); }
-                catch (Throwable $e) { $errors[] = $e->getMessage(); }
-            }
-            if ($errors && !int_in('force')) fail('Some galleries could not be removed from SmugMug, so the account was kept. (' . $errors[0] . ')', 502, 'SMUG_DELETE');
-            if ($errors) db()->prepare('DELETE FROM galleries WHERE user_id = ?')->execute([$id]);   // admin chose: remove from website anyway
-            $pdo = db();
-            $pdo->beginTransaction();
-            $pdo->prepare("UPDATE payments SET note = TRIM(COALESCE(note, '') || ' [Deleted user: ' || ? || ' <' || ? || '>]') WHERE user_id = ?")->execute([$u['name'], $u['email'], $id]);
-            $pdo->prepare("UPDATE users SET status = 'deleted', name = 'Deleted user', email = ?, phone = '', pass_hash = '', plan_expires_at = 0, studio_name = '', studio_phone = '', studio_insta = '', studio_logo = '', studio_poster = '' WHERE id = ?")
-                ->execute(['deleted-' . $id . '-' . time() . '@deleted.invalid', $id]);
-            $pdo->prepare('DELETE FROM enquiries WHERE user_id = ?')->execute([$id]);
-            $pdo->commit();
+            $errors = delete_account($u, (bool)int_in('force'));
             $note('User deleted', $u['name']);
-            site_wipe($id);
-            foreach (['studio_logo', 'studio_poster'] as $c) if ((string)$u[$c] !== '') @unlink(sg_data_dir() . '/' . $u[$c]);
             out(['message' => $u['name'] . ' and all their galleries were deleted.' . ($errors ? ' Some albums may still be in SmugMug (folder “Studio Gallery”) — delete them there.' : '')]);
         case 'edit':
             $email = strtolower(str_in('email', 120));

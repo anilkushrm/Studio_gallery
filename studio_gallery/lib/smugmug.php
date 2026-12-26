@@ -209,6 +209,14 @@ function smug_face_size_url(string $imageUri): string {
     return smug_largest_url($imageUri, false);
 }
 
+/** About 600 px: sharp on a phone or a gallery card, still light. */
+function smug_mid_url(string $imageUri): string {
+    [$code, $res] = smug_api('GET', $imageUri . '!sizes');
+    $s = $code === 200 ? ($res['Response']['ImageSizes'] ?? []) : [];
+    foreach (['MediumImageUrl', 'SmallImageUrl', 'LargeImageUrl', 'ThumbImageUrl'] as $k) if (!empty($s[$k])) return (string)$s[$k];
+    return (string)((smug_image($imageUri) ?? [])['ThumbnailUrl'] ?? '');
+}
+
 function smug_largest_url(string $imageUri, bool $video): string {
     [$code, $res] = smug_api('GET', $imageUri . ($video ? '!largestvideo' : '!largestimage'));
     if ($code !== 200) return '';

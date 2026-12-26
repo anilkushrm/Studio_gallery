@@ -5,7 +5,7 @@ require __DIR__ . '/core.php';
 require __DIR__ . '/razorpay.php';
 require_once __DIR__ . '/jobs.php';
 
-const SITE_V = '202612261049';
+const SITE_V = '202612261153';
 const POLICY_DATE = '26 December 2026';
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -49,7 +49,7 @@ const SITE_FEATURES = [
         ['control', 'Client controls', 'Decide who can download', 'M4 8h9m5 0h2M4 16h2m5 0h9M15.500 5.500v5M8.500 13.500v5', 'mehndi2', 'Set downloads, videos and selfie search per gallery.', 0],
     ],
 ];
-const SITE_LEGAL = ['terms' => 'Terms & Conditions', 'privacy' => 'Privacy Policy', 'refund' => 'Cancellation & Refund', 'shipping' => 'Shipping & Delivery'];
+const SITE_LEGAL = ['terms' => 'Terms & Conditions', 'privacy' => 'Privacy Policy', 'refund' => 'Cancellation & Refund', 'shipping' => 'Shipping & Delivery', 'delete-account' => 'Delete Account'];
 
 /** Facts for search engines (home page): who runs it, what it is and the real prices. */
 function site_schema(): string {
@@ -69,7 +69,7 @@ function page_head(string $title, string $desc, string $here = ''): void {
     ensure_htaccess();
     jobs_soon();
     // Links are written as "pricing"; on a server without clean addresses they get their file name back
-    if (!clean_urls()) ob_start(fn($html) => preg_replace_callback('/(href="|location\.replace\(\')(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)(?=["#\'])/', fn($m) => $m[1] . page_link($m[2]), $html));
+    if (!clean_urls()) ob_start(fn($html) => preg_replace_callback('/(href="|location\.replace\(\')(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping|delete-account)(?=["#\'])/', fn($m) => $m[1] . page_link($m[2]), $html));
     header('Content-Type: text/html; charset=utf-8');
     $in = false;
     if (!empty($_COOKIE['sg_sess'])) { start_session(); $in = current_user() !== null; session_write_close(); }

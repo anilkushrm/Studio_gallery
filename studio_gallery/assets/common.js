@@ -14,7 +14,8 @@ const SG = {
     let res, j;
     try { res = await fetch(url, init); j = await res.json(); }
     catch { throw Object.assign(new Error('Network problem. Please check your internet.'), { code: 'NET' }); }
-    if (!j.ok) throw Object.assign(new Error(j.error || 'Something went wrong'), { code: j.code, status: res.status });
+    if (!j.ok) throw Object.assign(new Error(SG.app && j.code === 'PLAN' ? 'Your account is not active right now. Please contact support.' : j.error || 'Something went wrong'), { code: j.code, status: res.status });
+    if (route === 'dashboard') SG.native('seen', JSON.stringify(j));
     return j;
   },
   esc: (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]),
@@ -43,6 +44,11 @@ const SG = {
   copy: async (text) => { try { await navigator.clipboard.writeText(text); } catch { const i = document.createElement('textarea'); i.value = text; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); } SG.toast('Copied'); },
 };
 
+// Inside the Android app (it loads this website): bottom tabs instead of the menu, and nothing about plans or payments, as Google Play asks
+SG.app = / StudioGalleryApp\//.test(navigator.userAgent);
+SG.native = (f, ...a) => { try { return window.StudioApp?.[f]?.(...a); } catch { return undefined; } };
+if (SG.app) { document.documentElement.classList.add('inapp'); document.head.insertAdjacentHTML('beforeend', `<link rel="stylesheet" href="assets/inapp.css${document.currentScript.src.replace(/^[^?]*/, '')}">`); }
+
 // Line icons, one style everywhere
 SG.icon = (() => {
   const P = {
@@ -53,6 +59,7 @@ SG.icon = (() => {
     link: '<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1"/>', edit: '<path d="M5 19l1-4L16.500 4.500l3 3L9 18z"/>', trash: '<path d="M5 7h14M10 4h4M7 7l1 13h8l1-13M10.500 11v5M13.500 11v5"/>',
     image: '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4.500 17 5-4 3 2.500 3.500-3.500 4 4"/>', list: '<path d="M9 6.500h11M9 12h11M9 17.500h11M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>', tune: '<path d="M4 8h9m5 0h2M4 16h2m5 0h9"/><circle cx="15.500" cy="8" r="2.300"/><circle cx="8.500" cy="16" r="2.300"/>',
     face: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 10v.5M15 10v.5M9 14.500c1.800 1.600 4.200 1.600 6 0"/>', lock: '<path d="M7 11V8.500a5 5 0 0 1 9.500-2M5.500 11h13v9h-13z"/>', chat: '<path d="M4 20l1.200-4.200A8 8 0 1 1 8.300 19z"/>', phone: '<path d="M6 4h3l1.500 4-2 1.500a11 11 0 0 0 6 6l1.500-2 4 1.500v3a2 2 0 0 1-2 2A16 16 0 0 1 4 6a2 2 0 0 1 2-2z"/>',
+    out: '<path d="M14 8V5H5v14h9v-3M10 12h10m-3.500-3.500L20 12l-3.500 3.500"/>',
     camera: '<path d="M4 8h3.500L9 5.500h6L16.500 8H20v11H4z"/><circle cx="12" cy="13" r="3.300"/>',
   };
   return (k) => `<svg class="ic ic-${k}" viewBox="0 0 24 24" aria-hidden="true">${P[k]}</svg>`;
@@ -216,6 +223,8 @@ SG.downloadMany = async function (items, folderName) {
   items = items.filter((it) => it.download);
   if (!items.length) return SG.toast('Nothing to download', true);
   if (items.length === 1) { const a = document.createElement('a'); a.href = items[0].download; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); return SG.toast('Download started'); }
+  // The Android app saves every file by itself into Downloads / Studio Gallery, no ZIP
+  if (SG.app && window.StudioApp?.save) { SG.native('save', JSON.stringify(items.map((it) => ({ url: new URL(it.download, location.href).href, name: it.file_name, folder: it.folder || '' }))), folderName); return SG.toast(`Saving ${SG.n(items.length)} files on your phone: Downloads, Studio Gallery`); }
   const safe = (s) => String(s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || 'file';
   // all from one folder: no extra sub-folder inside the download
   const flat = items.every((it) => (it.folder || '') === (items[0].folder || ''));
@@ -316,7 +325,7 @@ SG.folderBar = function ({ media, names, cur, all, allLabel, mainLabel, thumb, k
 // This page opened as app.html (not /app): the server has no clean addresses, so page links need their file name
 if (/\.html$/.test(location.pathname)) {
   const fix = (e) => {
-    const a = e.target.closest?.('a[href]'), m = a && a.getAttribute('href').match(/^(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping)(#.*)?$/);
+    const a = e.target.closest?.('a[href]'), m = a && a.getAttribute('href').match(/^(app|admin|share|pricing|about|contact|terms|privacy|refund|shipping|delete-account)(#.*)?$/);
     if (m) a.setAttribute('href', m[1] + (/^(app|admin|share)$/.test(m[1]) ? '.html' : '.php') + (m[2] || ''));
   };
   for (const t of ['pointerdown', 'focusin', 'click', 'contextmenu']) document.addEventListener(t, fix, true);

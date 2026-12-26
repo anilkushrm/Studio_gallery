@@ -27,7 +27,7 @@
       else if (page === 'selections') await renderSelections();
       else if (page === 'enquiries') await renderEnquiries();
       else if (page === 'website') await SG.websitePage({ $app, nav, bindNav, user: state.user });
-      else if (page === 'plan') await renderPlan();
+      else if (page === 'plan' && !SG.app) await renderPlan();
       else if (page === 'account') await renderAccount();
       else go('#/dashboard');
       window.scrollTo(0, 0);
@@ -40,6 +40,7 @@
   // ------------------------------------------------------------------ layout
   function nav(active) {
     const u = state.user;
+    if (SG.app) return appTabs(active);
     const planChip = u.role === 'admin' ? '<span class="chip gray hide-sm">Admin</span>'
       : u.plan_active ? `<a href="#/plan" class="chip ok hide-sm"><span class="dot"></span>${u.trial ? 'Free trial' : 'Plan active'} till ${SG.date(u.plan_expires_at)}</a>`
       : u.plan_expires_at ? '<a href="#/plan" class="chip sel hide-sm"><span class="dot"></span>Plan expired · Recharge</a>'
@@ -49,6 +50,26 @@
       links: [['#/dashboard', 'My galleries', active === 'g'], ['#/selections', 'Selections', active === 's'], ['#/enquiries', 'Enquiries', active === 'e', u.new_enquiries], ['#/website', 'My website', active === 'w'], ['#/plan', 'Plan', active === 'p']],
       menu: [['#/account', 'My profile'], ...(u.role === 'admin' ? [['admin', 'Admin panel']] : []), ['./', 'Open website']],
     });
+  }
+  // The Android app: five tabs at the bottom, like the other apps on the phone
+  function appTabs(active) {
+    const t = (k, to, ic, label, c) => `<a href="#/${to}" class="${active === k ? 'on' : ''}"${active === k ? ' aria-current="page"' : ''}>${icon(ic)}${label}${c && active !== k ? `<u>${n(c)}</u>` : ''}</a>`;
+    return `<nav class="atabs" aria-label="Main">${t('g', 'dashboard', 'image', 'Galleries')}${t('s', 'selections', 'heart', 'Selections')}<button type="button" id="aUp" aria-label="Upload"><span class="bigf">${icon('up')}</span></button>${t('e', 'enquiries', 'chat', 'Enquiries', state.user.new_enquiries)}${t(active === 'w' ? 'w' : 'a', 'account', 'face', 'Profile')}</nav>`;
+  }
+  // Upload button of the app: inside a gallery it asks for files, everywhere else first for the gallery
+  let uploadNext = false;
+  async function appUpload() {
+    const here = document.getElementById('files'); if (here) return here.click();
+    if (!state.user.plan_active && state.user.role !== 'admin') return toast('Your account is not active right now. Please contact support.', true);
+    const gs = (await api('dashboard')).galleries;
+    if (!gs.length) { toast('First make a gallery for the wedding.'); return go('#/dashboard'); }
+    modal(`<h3>Upload to</h3><div style="margin-top:12px">${gs.map((g) => `<button type="button" class="agal" data-g="${g.id}">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&id=${g.cover_id}" alt="">` : `<i>${icon('image')}</i>`}<span><b>${esc(g.title)}</b><small>${count(g.media_count, 'file')}</small></span></button>`).join('')}</div>
+      <div class="row-end"><button class="btn" data-close>Cancel</button></div>`, (d) => d.querySelectorAll('[data-g]').forEach((b) => (b.onclick = () => { d.close(); uploadNext = true; go('#/g/' + b.dataset.g); })));
+  }
+  function appAccount() {
+    const u = state.user, s = state.site, wa = (t) => SG.waLink(s.support_whatsapp, t);
+    if (u.role === 'admin' || u.plan_active) return u.plan_expires_at ? `<div class="aact">${icon('check')}<div><b>Account active</b>till ${SG.date(u.plan_expires_at)}</div></div>` : '';
+    return `<div class="aact off"><b>Your account is not active</b>Uploads and client links are paused.${u.purge_at ? ` Your files are kept till ${SG.date(u.purge_at)}.` : ''}${s.support_whatsapp ? `<br><a class="btn sm wa" href="${wa('Hello, I need help with my Studio Gallery account (' + u.email + ').')}">${icon('chat')}Contact support</a>` : ''}</div>`;
   }
   const count = (x, one, many = one + 's') => `${n(x)} ${+x === 1 ? one : many}`;
   // Plan ending within 5 days, or already over: warning on top of every page with a link to the plans
@@ -65,6 +86,7 @@
   }
   function expiryBanner() {
     const left = planDaysLeft(), u = state.user;
+    if (SG.app) return u.role === 'admin' || u.plan_active || location.hash === '#/account' ? '' : appAccount();
     if (left === null || left > 7) return '';
     const what = u.trial ? 'free trial' : 'plan';
     const msg = u.plan_active
@@ -73,11 +95,12 @@
     return `<div class="expbar ${u.plan_active ? '' : 'over'}">${msg}<a class="btn sm gold" href="#/plan">Recharge now</a></div>`;
   }
   function bindNav() {
+    if (SG.app) document.getElementById('aUp').onclick = () => appUpload().catch((e) => toast(e.message, true));
     document.getElementById('logout')?.addEventListener('click', async () => { await api('logout', {}); await loadMe(); go('#/login'); });
   }
   function planBar() {
     const u = state.user;
-    if (u.role === 'admin' || u.plan_active || u.plan_expires_at) return '';
+    if (SG.app || u.role === 'admin' || u.plan_active || u.plan_expires_at) return '';
     return `<div class="planbar expired"><b>${u.plan_expires_at ? 'Your plan has expired.' : 'Choose a plan to start uploading.'}</b>
       <span class="muted">You can still see and download your files. Uploading and new galleries need an active plan.</span><div class="sp"></div>
       <a class="btn gold" href="#/plan">See plans</a></div>`;
@@ -95,7 +118,7 @@
         <div class="auth-pile" aria-hidden="true"><i></i><i></i><i></i></div></div>
       <div class="auth-side"><div class="auth-box">
         <h1>${reg ? 'Create your account' : 'Welcome back'}</h1>
-        <p class="sub">${reg ? `${state.site.trial_days ? `Free for ${state.site.trial_days} days. ` : ''}Takes less than a minute.` : 'Log in with your email and password.'}</p>
+        <p class="sub">${reg ? `${state.site.trial_days && !SG.app ? `Free for ${state.site.trial_days} days. ` : ''}Takes less than a minute.` : 'Log in with your email and password.'}</p>
         <div class="seg"><a href="#/login" class="${reg ? '' : 'on'}">Log in</a><a href="#/register" class="${reg ? 'on' : ''}">Create account</a></div>
         <div id="err"></div>
         <form id="f">
@@ -123,7 +146,7 @@
         const j = await SG.busy(f.querySelector('button'), () => api(reg ? 'register' : 'login', d));
         if (j.need_code) return SG.loginCode(async () => { await loadMe(); go('#/dashboard'); });
         await loadMe();
-        go(reg && !state.user.plan_active ? '#/plan' : '#/dashboard');
+        go(reg && !state.user.plan_active && !SG.app ? '#/plan' : '#/dashboard');
       } catch (err) { errBox.innerHTML = `<div class="flash err">${esc(err.message)}</div>`; }
     });
     document.getElementById('forgot')?.addEventListener('click', (e) => {
@@ -161,14 +184,14 @@
     const t = { photos: 0, videos: 0, waiting: 0 };
     gs.forEach((g) => { t.photos += g.photo_count; t.videos += g.video_count; if (g.media_count && !g.submitted_at) t.waiting++; });
     const facts = [t.photos ? count(t.photos, 'photo') : '', t.videos ? count(t.videos, 'video') : '', t.waiting ? `${n(t.waiting)} waiting for the client` : ''].filter(Boolean).join(', ');
-    const covers = gs.filter((g) => g.cover_id).slice(0, 3).map((g) => `api.php?r=thumb&id=${g.cover_id}`);
+    const covers = gs.filter((g) => g.cover_id).slice(0, 3).map((g) => `api.php?r=thumb&z=m&id=${g.cover_id}`);
     $app.innerHTML = nav('g') + band({ title: 'My galleries', sub: gs.length ? `${count(gs.length, 'gallery', 'galleries')}${facts ? '. ' + facts + '.' : ''}` : `Welcome, ${esc(state.user.name)}. Make one gallery for each wedding.`,
       actions: `<button class="btn gold big" id="newg">${icon('plus')}New gallery</button>`, photos: covers.length === 3 ? covers : ['haldi2', 'mehndi2', 'wed1'].map((x) => `assets/img/${x}.webp`) }) + `<main class="wrap">
       ${expiryBanner()}${planBar()}
       ${!state.site.smug_connected ? '<div class="flash warn">Storage is not connected yet, so uploads will not work. Please contact the admin.</div>' : ''}
       ${gs.length > 6 ? `<label class="find">${icon('list')}<input id="findG" type="search" placeholder="Find a gallery" aria-label="Find a gallery"></label>` : ''}
       <div class="gcards">${gs.map((g) => `<a class="gcard" href="#/g/${g.id}" data-name="${esc(g.title.toLowerCase())}">
-          <span class="gpic">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&id=${g.cover_id}" alt="">` : icon('image')}</span>
+          <span class="gpic">${g.cover_id ? `<img loading="lazy" src="api.php?r=thumb&z=m&id=${g.cover_id}" alt="">` : icon('image')}</span>
           <span class="gchip">${statusChip(g)}</span>
           <span class="gtxt"><b>${esc(g.title)}</b><small>${g.media_count ? [g.photo_count ? count(g.photo_count, 'photo') : '', g.video_count ? count(g.video_count, 'video') : ''].filter(Boolean).join(', ') : 'No photos yet'} · ${SG.date(g.created_at)}</small></span></a>`).join('')}
         <button class="gnew" id="newg2"><span>${icon('plus')}</span><b>New gallery</b><small>One for each wedding</small></button>
@@ -177,6 +200,7 @@
     document.getElementById('findG')?.addEventListener('input', (e) => { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll('.gcard').forEach((c) => (c.hidden = !c.dataset.name.includes(q))); });
     bindNav();
     const newGallery = () => {
+      if (!state.user.plan_active && SG.app) return toast('Your account is not active right now. Please contact support.', true);
       if (!state.user.plan_active) { toast('Please buy a plan first.', true); return go('#/plan'); }
       modal(`<form><h3>New gallery</h3><p class="sub">Give it the event or shoot name.</p>
         <input name="title" required maxlength="60" placeholder="e.g. Rahul &amp; Priya" autofocus>
@@ -216,7 +240,7 @@
   function photos0(media, g) {
     const p = media.filter((m) => !m.is_video && m.state === 'ready'), seen = new Set(), first = p.find((m) => m.id === g.cover_media) || p[0];
     const other = p.filter((m) => m !== first && !seen.has(m.folder) && seen.add(m.folder)), list = [...new Set([...other, ...p.filter((m) => m !== first)])].slice(0, 2);
-    return first && list.length === 2 ? [list[0], list[1], first].map((m) => `api.php?r=thumb&id=${m.id}`) : [];
+    return first && list.length === 2 ? [list[0], list[1], first].map((m) => `api.php?r=thumb&z=m&id=${m.id}`) : [];
   }
 
   async function renderGallery(id) {
@@ -264,7 +288,7 @@
             <span class="bigf" aria-hidden="true">${icon('up')}</span><span class="dt"><b><span class="pc">Drop</span><span class="ph">Add</span> photos, videos or complete folders</b><small>Going into ${target ? `<b>${nice(target)}</b>` : 'the main gallery'}. Folder names are kept.</small>
             <span class="btnrow"><span class="btn pri">Choose files</span><label class="btn">Choose a folder<input type="file" id="dirs" webkitdirectory multiple hidden></label></span></span></label>
             <label class="switch small-switch"><input type="checkbox" id="skipDup" ${localStorage.getItem('sg_skip_dup') === '0' ? '' : 'checked'}> Skip files that are already here</label>`
-            : '<div class="flash warn">Your plan is not active. <a href="#/plan">Choose a plan</a> to upload.</div>'}
+            : SG.app ? '<p class="dn" style="padding:14px">You can still see and download your files here.</p>' : '<div class="flash warn">Your plan is not active. <a href="#/plan">Choose a plan</a> to upload.</div>'}
         </section>
         <section class="dk sh"><h2>Client link</h2>
           <div class="lnk"><input readonly value="${esc(j.share_url)}" id="shareUrl" aria-label="Client link"><button class="btn rnd" id="copy" aria-label="Copy link" title="Copy link">${icon('copy')}</button></div>
@@ -424,6 +448,7 @@
     });
 
     if (canUpload) bindUploadInputs(id, j.chunk_size, target);
+    if (uploadNext) { uploadNext = false; $('files')?.click(); }
     if (sending) refreshGallerySoon(id, 5000);
   }
 
@@ -509,7 +534,8 @@
     const win = UP.sentAt.reduce((s, x) => s + x[1], 0) / 5;
     p.querySelector('#upSpeed').textContent = left && win ? SG.bytes(win) + '/s' : '';
     p.querySelector('#upClose').hidden = !!left;
-    window.onbeforeunload = left ? () => 'Uploads are still running' : null;
+    SG.native('busy', UP.done + UP.failed, UP.files.length);   // the app keeps working in the background while files are sent
+    window.onbeforeunload = left && !SG.app ? () => 'Uploads are still running' : null;
   }
 
   async function enqueue(galleryId, chunkSize, items, skipDup) {
@@ -598,7 +624,10 @@
           break;
         } catch (err) {
           UP.sent -= f.loaded[i]; f.loaded[i] = 0;
-          if ((err.code === 'NET' || err.status >= 500 && err.status !== 502) && ++tries < 5) { st.textContent = 'Retrying…'; await new Promise((r) => setTimeout(r, 1500 * tries)); continue; }
+          while (err.code === 'NET' && !navigator.onLine) { st.textContent = 'Waiting for internet'; await new Promise((r) => setTimeout(r, 2000)); }
+          // A weak or changing network gets about four minutes, a server fault five tries
+          const net = err.code === 'NET';
+          if ((net || err.status >= 500 && err.status !== 502) && ++tries < (net ? 20 : 5)) { st.textContent = 'Retrying…'; await new Promise((r) => setTimeout(r, Math.min(15000, 1500 * tries))); continue; }
           throw err;
         }
       }
@@ -648,7 +677,10 @@
     skip.onchange = () => localStorage.setItem('sg_skip_dup', skip.checked ? '1' : '0');
     const add = (list) => enqueue(galleryId, chunkSize, list.map(({ file, dir }) => ({ file, folder: joinFolder(target, dir) })), skip.checked);
     input.onchange = () => { add([...input.files].map((file) => ({ file, dir: '' }))); input.value = ''; };
-    dirs.onchange = () => { add([...dirs.files].map((file) => ({ file, dir: (file.webkitRelativePath || '').split('/').slice(0, -1).join('/') }))); dirs.value = ''; };
+    if (SG.app) { // the app opens Android's folder window and tells the folder of each file
+      dirs.removeAttribute('webkitdirectory'); dirs.onclick = () => SG.native('folder');
+      dirs.onchange = () => { let p = []; try { p = JSON.parse(SG.native('paths') || '[]'); } catch {} add([...dirs.files].map((file, i) => ({ file, dir: p[i] || '' }))); dirs.value = ''; };
+    } else dirs.onchange = () => { add([...dirs.files].map((file) => ({ file, dir: (file.webkitRelativePath || '').split('/').slice(0, -1).join('/') }))); dirs.value = ''; };
     const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { if (!isFiles(e)) return; e.preventDefault(); drop.classList.add('over'); }));
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('over')));
@@ -794,7 +826,7 @@
     await loadMe();
     const u = state.user;
     const st = u.studio;
-    $app.innerHTML = nav('a') + band({ title: 'My profile', sub: 'Your name, studio and number. All client links update at once.' }) + `<main class="wrap prof">${expiryBanner()}
+    $app.innerHTML = nav('a') + band({ title: 'My profile', sub: 'Your name, studio and number. All client links update at once.' }) + `<main class="wrap prof">${expiryBanner()}${SG.app ? `${appAccount()}<div class="alist"><a href="#/website">${icon('camera')}My website</a>${state.site.support_whatsapp ? `<a href="${SG.waLink(state.site.support_whatsapp, 'Hello, I need help with the Studio Gallery app.')}">${icon('chat')}Help on WhatsApp</a>` : ''}<a href="privacy">${icon('lock')}Privacy policy</a><button type="button" id="logout">${icon('out')}Log out</button></div>` : ''}
       <form id="sf"><section class="panel pa"><h4>Your details</h4>
         <label for="pName">Your name</label><input id="pName" name="name" required maxlength="80" autocomplete="name" value="${esc(u.name)}">
         <label for="pStudio">Studio name</label><input id="pStudio" name="studio_name" maxlength="60" autocomplete="organization" value="${esc(st.name)}" placeholder="${esc(u.name)}">
@@ -821,9 +853,15 @@
         <label>Current password</label><input type="password" name="current" required autocomplete="current-password">
         <label>New password</label><input type="password" name="new" required minlength="8" autocomplete="new-password">
         <label>Confirm new password</label><input type="password" name="new2" required minlength="8" autocomplete="new-password"><label class="showpw"><input type="checkbox" data-showpw> Show password</label>
-        <div class="row-end"><button class="btn pri">Change password</button></div></form></section></main>`;
+        <div class="row-end"><button class="btn pri">Change password</button></div></form></section>
+      ${u.role === 'admin' ? '' : '<section class="panel"><h4>Delete account</h4><p class="sub">Deletes your account, galleries, photos, videos and client links. This cannot be undone.</p><div class="row-end"><button class="btn danger" id="delAcc">Delete account</button></div></section>'}</main>`;
     bindNav();
     const cp = document.getElementById('cp');
+    document.getElementById('delAcc')?.addEventListener('click', () => modal(`<h3>Delete account</h3><p class="sub">Every gallery, photo and video is deleted for ever, and all client links stop. Download what you need first.</p>
+      <form><label for="daP">Your password</label><input id="daP" type="password" name="password" required autocomplete="current-password"><label for="daC">Type DELETE</label><input id="daC" name="confirm" required autocomplete="off" pattern="DELETE">
+      <div class="row-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger-solid">Delete for ever</button></div></form>`, (d) => d.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault(); try { const r = await SG.busy(d.querySelector('.danger-solid'), () => api('account_delete', SG.formData(e.target))); d.close(); toast(r.message); setTimeout(() => (SG.app ? location.reload() : location.replace('./')), 1500); } catch (err) { toast(err.message, true); }
+    })));
     const sf = document.getElementById('sf');
     sf.addEventListener('submit', async (e) => { e.preventDefault(); try { const r = await SG.busy(e.submitter || sf.querySelector('.pri'), async () => {
       const d = new FormData(sf), p = sf.elements.poster.files[0];

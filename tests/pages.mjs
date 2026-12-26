@@ -3,7 +3,7 @@ import fs from 'node:fs'; import { execFileSync, spawn } from 'node:child_proces
 const B = 'http://127.0.0.1:3300', DATA = process.argv[2];
 let pass = 0, failN = 0; const ck = (n, ok, x = '') => { ok ? pass++ : failN++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}${ok ? '' : '  ' + x}`); };
 const get = async (p) => { const r = await fetch(B + '/' + p); return { s: r.status, t: await r.text(), h: r.headers }; };
-const pages = ['', 'pricing', 'about', 'contact', 'terms', 'privacy', 'refund', 'shipping'];
+const pages = ['', 'pricing', 'about', 'contact', 'terms', 'privacy', 'refund', 'shipping', 'delete-account'];
 for (const p of pages) { const r = await get(p); ck(p + ' loads', r.s === 200 && r.t.includes('</html>') && !/Warning|Fatal|Notice/.test(r.t), r.s + r.t.slice(-200)); ck(p + ' sets no cookie', !r.h.get('set-cookie')); }
 const links = new Set(); for (const p of pages) for (const m of (await get(p)).t.matchAll(/(?:href|src)="([^"#:]+?)(?:[?#][^"]*)?"/g)) links.add(m[1]);
 for (const l of links) ck('link ' + l, (await get(l)).s === 200);
@@ -29,9 +29,9 @@ ck('logged-in user sees My galleries', (await rg.json()).ok && (await home(ck2))
 const titles = new Set(), descs = new Set();
 for (const p of pages) { const { t } = await get(p); const c = t.match(/rel="canonical" href="([^"]+)"/)?.[1]; ck(p + ' canonical', c === B + '/' + p, c); ck(p + ' one h1', (t.match(/<h1/g) || []).length === 1);
   const ti = t.match(/<title>([^<]+)/)[1], de = t.match(/name="description" content="([^"]+)"/)[1]; ck(p + ' title and description', ti.length <= 70 && de.length >= 50 && de.length <= 165, ti.length + '/' + de.length); titles.add(ti); descs.add(de); ck(p + ' can be indexed', !t.includes('noindex')); }
-ck('titles and descriptions unique', titles.size === 8 && descs.size === 8);
+ck('titles and descriptions unique', titles.size === 9 && descs.size === 9);
 r = await get('robots.txt'); ck('robots allows', r.s === 200 && /Allow: \/\n/.test(r.t) && !/Disallow: \/\s*\n/.test(r.t));
-r = await get('sitemap.xml'); const locs = [...r.t.matchAll(/<loc>([^<]+)/g)].map((m) => m[1]); ck('sitemap has 8 pages', locs.length === 8); for (const l of locs) ck('sitemap ' + l, (await fetch(l)).status === 200);
+r = await get('sitemap.xml'); const locs = [...r.t.matchAll(/<loc>([^<]+)/g)].map((m) => m[1]); ck('sitemap has 9 pages', locs.length === 9); for (const l of locs) ck('sitemap ' + l, (await fetch(l)).status === 200);
 const ld = JSON.parse((await get('')).t.match(/ld\+json">(.*?)<\/script>/s)[1]); ck('structured data prices', ld['@graph'][2].offers.some((o) => o.price === '123456.00'));
 ck('share image', (await get('assets/img/share.jpg')).s === 200); r = await get('404.php'); ck('404 page', r.s === 404 && r.t.includes('noindex'));
 for (const p of ['share', 'admin', 'app']) ck(p + ' stays out of search', (await get(p)).t.includes('noindex'));
@@ -42,7 +42,7 @@ ck('lib/htaccess.txt is the same as .htaccess', fs.readFileSync(W + '/site/.htac
 const want = fs.readFileSync(W + '/site/.htaccess', 'utf8'); fs.writeFileSync(W + '/site/.htaccess', '# host line\n');
 const srv = spawn('php', ['-S', '127.0.0.1:3301'], { cwd: W + '/site', stdio: 'ignore' }); await new Promise((r) => setTimeout(r, 1000));
 const real = (p) => fs.existsSync(W + '/site/' + p); const found = new Set();
-for (const p of ['index', 'pricing', 'about', 'contact', 'terms', 'privacy', 'refund', 'shipping']) { const t = await (await fetch(`${P}/${p}.php`)).text(); for (const m of t.matchAll(/href="([^"#:?]+)(?=["#?])/g)) found.add(m[1]); ck('plain canonical ' + p, t.includes(`rel="canonical" href="${P}/${p === 'index' ? '' : p + '.php'}"`)); }
+for (const p of ['index', 'pricing', 'about', 'contact', 'terms', 'privacy', 'refund', 'shipping', 'delete-account']) { const t = await (await fetch(`${P}/${p}.php`)).text(); for (const m of t.matchAll(/href="([^"#:?]+)(?=["#?])/g)) found.add(m[1]); ck('plain canonical ' + p, t.includes(`rel="canonical" href="${P}/${p === 'index' ? '' : p + '.php'}"`)); }
 for (const l of found) ck('plain link ' + l, l === './' || real(l)); ck('plain old hash links', (await (await fetch(P + '/index.php')).text()).includes("location.replace('app.html'"));
 for (const m of (await (await fetch(P + '/sitemap.php')).text()).matchAll(/<loc>[^<]*\/([^<]*)</g)) ck('plain sitemap ' + m[1], !m[1] || real(m[1]));
 const now = fs.readFileSync(W + '/site/.htaccess', 'utf8'); ck('.htaccess put in place, host line kept', now.startsWith(want) && now.endsWith('# host line\n')); await fetch(P + '/index.php'); ck('and only once', fs.readFileSync(W + '/site/.htaccess', 'utf8') === now);

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Studio Gallery</string>
+    <color name="deep">#1C030E</color>
+    <color name="paper">#F9F2F4</color>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:colorAccent">#5A0F2C</item>
+        <item name="android:alertDialogTheme">@style/Ask</item>
+    </style>
+    <style name="App.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/deep</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/App</item>
+    </style>
+    <style name="Ask" parent="android:Theme.DeviceDefault.Light.Dialog.Alert"><item name="android:colorAccent">#5A0F2C</item></style>
+</resources>

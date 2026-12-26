@@ -144,6 +144,7 @@ function db(): PDO {
     ");
     try { $pdo->exec('ALTER TABLE galleries ADD COLUMN allow_download INTEGER NOT NULL DEFAULT 1'); } catch (Throwable $e) {}
     // Folders inside a gallery + background hand-off to SmugMug (state: uploading / ready / failed)
+    try { $pdo->exec('ALTER TABLE media ADD COLUMN mid_url TEXT'); } catch (Throwable $e) {}
     foreach (["ALTER TABLE media ADD COLUMN folder TEXT NOT NULL DEFAULT ''", "ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT 'ready'", 'ALTER TABLE media ADD COLUMN error TEXT'] as $sql) {
         try { $pdo->exec($sql); } catch (Throwable $e) {}
     }
@@ -427,6 +428,11 @@ function start_session(): void {
     session_set_cookie_params(['lifetime' => 30 * 86400, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
     if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
+    // The 30 days start again with every day of use, so a studio that works daily is never logged out
+    if (!empty($_SESSION['uid']) && time() - (int)($_SESSION['ck'] ?? 0) > 86400) {
+        $_SESSION['ck'] = time();
+        setcookie(session_name(), session_id(), ['expires' => time() + 30 * 86400, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+    }
 }
 
 function check_csrf(): void {
